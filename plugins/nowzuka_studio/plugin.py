@@ -135,6 +135,14 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
         def record(words, voice, language, own_voice, progress, end):
             return own_voice or generate(director.voice_settings(words, voice, language), progress, "Voice", 0.0, end)
 
+        def pace(recording, length, on_camera):
+            """The speed of the voice and the quiet before it."""
+            spoken = finish.probe(recording)["seconds"]
+            speed = director.voice_speed(spoken, length, on_camera)
+            if on_camera and director.silent_seconds(spoken, length, speed) > 0.9:
+                gr.Warning(f"The words fill only {spoken / speed:.0f} of {length} seconds, so the lips may keep moving after the last word. Write a longer line for a better match.")
+            return speed, director.SPEAKER_LEAD if on_camera else director.VOICE_LEAD
+
         def move_lips(source, voice, seconds, folder, progress, start, end, strength):
             """The same video with a mouth that follows the voice. The tool's own settings keep the original mouth, so they are raised for this task only."""
             voiced = finish.replace_sound(source, folder / "voiced.mp4", seconds, None, 0, None, 0, voice)
@@ -161,10 +169,10 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             if speaker != director.NO_VOICE:
                 start = 0.4
                 recording = record(words, voice, language, own_voice, progress, start)
-                speed = director.voice_speed(finish.probe(recording)["seconds"], length)
-                fitted = finish.fit_voice(recording, folder / "voice.wav", speed, director.VOICE_LEAD, info["seconds"])
+                speed, lead = pace(recording, length, speaker == director.ON_CAMERA)
+                fitted = finish.fit_voice(recording, folder / "voice.wav", speed, lead, info["seconds"])
                 if speaker == director.ON_CAMERA:
-                    dry, fitted = fitted, finish.fit_voice(recording, folder / "scene.wav", speed, director.VOICE_LEAD + director.LIP_DELAY, info["seconds"], finish.IN_SCENE)
+                    dry, fitted = fitted, finish.fit_voice(recording, folder / "scene.wav", speed, lead + director.LIP_DELAY, info["seconds"], finish.IN_SCENE)
                     source, start = move_lips(source, dry, info["seconds"], folder, progress, start, 0.85, lips), 0.85
             try:
                 bed = make_bed(idea, length, sounds, music, folder, progress, start, 0.95)
@@ -214,15 +222,15 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                     if spoken:
                         start = 0.05
                         recording = record(words, voice, language, own_voice, progress, start)
-                        speed = director.voice_speed(finish.probe(recording)["seconds"], length)
+                        speed, lead = pace(recording, length, on_camera)
                         full = director.frame_count(director.part_count(length)) / director.FPS + 1
-                        fitted = finish.fit_voice(recording, folder / "voice.wav", speed, director.VOICE_LEAD, full)
+                        fitted = finish.fit_voice(recording, folder / "voice.wav", speed, lead, full)
                         dry = fitted
                         if on_camera and model != director.H3:
-                            fitted = finish.fit_voice(recording, folder / "scene.wav", speed, director.VOICE_LEAD + director.LIP_DELAY, full, finish.IN_SCENE)
+                            fitted = finish.fit_voice(recording, folder / "scene.wav", speed, lead + director.LIP_DELAY, full, finish.IN_SCENE)
                         if on_camera:  # H3's timeline starts with the repeated end of the source
                             before = director.TAIL_FRAMES / director.FPS if extend else 0
-                            guide = finish.fit_voice(recording, folder / "guide.wav", speed, director.VOICE_LEAD + before, full + before)
+                            guide = finish.fit_voice(recording, folder / "guide.wav", speed, lead + before, full + before)
                     if wan:
                         seed = random.randrange(1, 2 ** 31)
                         clips, step = [], ((0.7 if on_camera else 0.9) - start) / len(scripts)

@@ -46,7 +46,9 @@ VOICES = {
 LANGUAGES = {"English": ("english", ", indian accent"), "Hindi": ("hindi", ""), "Malayalam": ("auto", "")}
 VOICE_SEED = 4242  # a fixed seed keeps the page's voice as steady as the model allows
 VOICE_LEAD = 0.3  # seconds of quiet before the first word
-LIP_DELAY = 0.06  # the redrawn mouth moves this much after the sound, measured on finished videos
+LIP_DELAY = 0.02  # the redrawn mouth closes this much after the "m" sounds, measured on finished videos
+SPEAKER_LEAD = 0.2  # a person on camera starts almost at once, because the filmed mouth moves from the first frame
+MAX_SLOWDOWN = 0.88
 MAX_SPEEDUP = 1.15
 LINKED_WINDOW = 141  # 5 s of new frames plus the 18-frame overlap, on the H3 frame grid
 TAIL_FRAMES = 48  # the end of a video that is shown to H3 when it is extended
@@ -193,10 +195,15 @@ def voice_settings(text, voice, language) -> dict:
             "multi_prompts_gen_type": "FG", "num_inference_steps": 32, "duration_seconds": 0, "seed": VOICE_SEED, "prompt_enhancer": ""}
 
 
-def voice_speed(voice_seconds, seconds) -> float:
-    """How much faster the voice must play to fit, or an error that names the length it needs."""
+def silent_seconds(voice_seconds, seconds, speed) -> float:
+    """How long a person on camera would move their lips after the last word."""
+    return max(0.0, seconds - SPEAKER_LEAD - voice_seconds / speed)
+
+
+def voice_speed(voice_seconds, seconds, on_camera=False) -> float:
+    """How much faster the voice must play to fit, or an error that names the length it needs. On camera a short line is slowed a little to fill the shot."""
     room = check_seconds(seconds) - VOICE_LEAD - 0.2
-    speed = max(1.0, voice_seconds / room)
+    speed = max(MAX_SLOWDOWN if on_camera else 1.0, voice_seconds / room)
     if speed <= MAX_SPEEDUP:
         return speed
     needed = int(-(-(voice_seconds + VOICE_LEAD + 0.2) // 1))
