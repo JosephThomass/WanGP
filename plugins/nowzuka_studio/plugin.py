@@ -305,7 +305,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                     with gr.Tab("Picture") as picture_tab:
                         model = gr.Radio(director.MODELS, value=director.WAN_LARGE, label="Model", info="Wan is already on this laptop. Wan large needs one extra 317 MB file the first time. MiniMax H3 downloads about 20 GB the first time.")
                         shape = gr.Radio(list(director.FORMATS), value=next(iter(director.FORMATS)), label="Instagram format")
-                        clarity = gr.Radio([director.P720, director.P1080], value=director.P1080, label="Resolution")
+                        clarity = gr.Radio(director.CLARITY, value=director.ULTRA, label="Resolution", info="Ultra draws the picture itself larger, which faces need. The others enlarge a smaller picture.")
                         detail = gr.Radio(list(director.DETAIL), value="Balanced", label="Detail")
                         sharpen = gr.Radio(list(director.SHARPEN), value="Off", label="Sharpening")
                 with gr.Column(visible=False, elem_id="nz-ask") as ask:
@@ -356,7 +356,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             h3 = kind == director.H3
             choice = director.NARRATOR if choice == director.ON_CAMERA and not h3 else choice
             return (gr.update(choices=director.SPEAKERS if h3 else [director.NARRATOR, director.NO_VOICE], value=choice), gr.update(visible=choice != director.ON_CAMERA), gr.update(visible=not h3),
-                    gr.update(choices=director.CLARITY if h3 else [director.P720, director.P1080], value=director.P1080))
+                    gr.update(choices=[director.P720, director.P1080] if kind == director.WAN_SMALL else director.CLARITY, value=director.ULTRA if kind == director.WAN_LARGE else director.P1080))
 
         model.change(show_model, inputs=[model, speaker], outputs=[speaker, sound_box, silent_note, clarity], show_progress="hidden")
         def reuse(kind, path, last):

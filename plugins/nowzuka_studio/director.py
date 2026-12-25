@@ -22,7 +22,7 @@ H3, WAN_SMALL, WAN_LARGE = "MiniMax H3: lip sync, sounds, extend and fix", "Wan 
 MODELS = [WAN_LARGE, WAN_SMALL, H3]
 WAN_ACCELERATOR = "https://huggingface.co/DeepBeepMeep/Wan2.1/resolve/main/loras_accelerators/Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors"
 H3_FILE = "MiniMax-H3-FL2VA-HyperFlow-Flash-14B_int8_convrot.safetensors"
-P720, P1080, ULTRA = "720p: faster", "1080p", "1080p Ultra: slowest"
+P720, P1080, ULTRA = "720p: faster", "1080p", "1080p Ultra: best faces, slowest"
 CLARITY = [P720, P1080, ULTRA]
 DETAIL = {"Fast": 4, "Balanced": 6, "Best": 8}
 SHARPEN = {"Off": 0.0, "Light": 0.4, "Strong": 0.9}
@@ -345,7 +345,7 @@ def wan_prompts(idea, direction, seconds, rules="", rng=random) -> list[str]:
         if index:
             camera = rng.choice([other for other in WAN_CAMERAS if other != camera])
         # One simple action: extra story beats make Wan invent objects. Without the second sentence it often shows only hands.
-        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} The main person or subject is clearly visible in the frame, with the face in view, from start to finish. The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
+        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} Filmed close, from the waist up, with the main person or subject large in the frame, in sharp focus and in view from start to finish. Calm, relaxed face with a natural expression. The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
                        f"{_sentence(direction['style'].capitalize())} {REAL}" + (f" {_sentence(clean(rules))}" if clean(rules) else ""))
     return prompts
 
@@ -364,7 +364,7 @@ def wan_settings(prompt, model, shape, clarity, detail) -> dict:
     """81 frames at 16 a second: just over 5 seconds."""
     if model not in (WAN_SMALL, WAN_LARGE) or shape not in FORMATS or clarity not in CLARITY or detail not in DETAIL:
         raise ValueError("Unknown choice.")
-    settings = {"prompt": prompt, "multi_prompts_gen_type": "FG", "resolution": FORMATS[shape][1], "video_length": 81, "guidance_phases": 1, "image_mode": 0, "seed": -1,
+    settings = {"prompt": prompt, "multi_prompts_gen_type": "FG", "resolution": FORMATS[shape][2 if clarity == ULTRA and model == WAN_LARGE else 1], "video_length": 81, "guidance_phases": 1, "image_mode": 0, "seed": -1,
                 "prompt_enhancer": "", "sample_solver": "unipc", "spatial_upsampling": ""}  # WanGP's Wan upscaling decoder is for pictures only, so 1080p is enlarged while finishing
     if model == WAN_LARGE:  # with its accelerator: few steps and no guidance pass
         return {**settings, "model_type": "t2v", "num_inference_steps": DETAIL[detail], "guidance_scale": 1, "flow_shift": 2, "activated_loras": [WAN_ACCELERATOR], "loras_multipliers": "1"}
