@@ -71,10 +71,29 @@ def count_frames(path) -> int:
     return int(run([binary("ffprobe"), "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", path]).strip().strip(","))
 
 
-def fit_voice(source, target, speed, lead, seconds) -> Path:
+def gain(path, target) -> str:
+    """One fixed volume change that brings a file to the target loudness. Automatic levelling would pump: noise swells wherever nobody speaks."""
+    done = subprocess.run([binary("ffmpeg"), "-hide_banner", "-i", str(path), "-map", "0:a:0", "-af", "loudnorm=print_format=json", "-f", "null", "-"],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        loudness = float(json.loads(done.stderr[done.stderr.rindex("{"):done.stderr.rindex("}") + 1])["input_i"])
+    except (ValueError, KeyError):
+        loudness = float("-inf")
+    return f"volume={max(-30.0, min(30.0, target - loudness)):.2f}dB" if loudness > -60 else "volume=1"
+
+
+# A narrator is close and clean. A person in the picture is a few steps away outdoors: less bass and air, faint reflections from the surroundings.
+STUDIO = "highpass=f=75,equalizer=f=3200:t=q:w=1:g=1.5,acompressor=threshold=0.12:ratio=2:attack=15:release=160"
+IN_SCENE = ("highpass=f=150,equalizer=f=250:t=q:w=1:g=-4,equalizer=f=2200:t=q:w=1.2:g=1.5,lowpass=f=8500,acompressor=threshold=0.16:ratio=1.6:attack=25:release=220,"
+            "aecho=0.95:0.85:17|38|71:0.16|0.09|0.05")
+
+
+def fit_voice(source, target, speed, lead, seconds, tone=STUDIO) -> Path:
     """Speed the voice up slightly if needed, set an even level, add the lead-in and pad with silence to the given length."""
-    filters = f"atempo={speed:.4f},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,adelay={int(lead * 1000)}:all=1,asetpts=N/SR/TB,apad"
-    ffmpeg("-i", source, "-af", filters, "-t", f"{seconds:.3f}", "-ac", "2", "-c:a", "pcm_s16le", target)
+    toned = Path(target).with_name(f"{Path(target).stem}_toned.wav")
+    ffmpeg("-i", source, "-af", f"aresample=48000,{gain(source, -18)},atempo={speed:.4f},{tone}", "-ac", "2", "-c:a", "pcm_s16le", toned)
+    filters = f"{gain(toned, -14)},alimiter=limit=0.84:level=0,adelay={int(lead * 1000)}:all=1,asetpts=N/SR/TB,apad"
+    ffmpeg("-i", toned, "-af", filters, "-t", f"{seconds:.3f}", "-ac", "2", "-c:a", "pcm_s16le", target)
     return Path(target)
 
 
@@ -86,10 +105,10 @@ def mix(inputs, graph, seconds, generated, start, place, place_volume, own_sound
         return inputs.count("-i") - 1
     if place_volume > 0 and (place or generated):
         stream = f"[{add(place)}:a]" if place else f"[{generated}]atrim=start={start:.5f},asetpts=PTS-STARTPTS,"
-        graph.append(f"{stream}{STEREO},volume={place_volume:.3f}[place]")
+        graph.append(f"{stream}{STEREO},volume={place_volume * (0.8 if voice else 1):.3f}[place]")
         beds.append("[place]")
     if own_sound and own_volume > 0:
-        graph.append(f"[{add(own_sound, '-stream_loop', '-1')}:a]{STEREO},atrim=0:{seconds:.3f},loudnorm=I=-18:TP=-1.5:LRA=11,{STEREO},volume={own_volume:.3f},afade=t=out:st={max(0, seconds - 1):.3f}:d=1[own]")
+        graph.append(f"[{add(own_sound, '-stream_loop', '-1')}:a]{STEREO},atrim=0:{seconds:.3f},{gain(own_sound, -18)},volume={own_volume:.3f},afade=t=out:st={max(0, seconds - 1):.3f}:d=1[own]")
         beds.append("[own]")
     if voice:
         graph.append(f"[{add(voice)}:a]{STEREO}[voice]")
@@ -98,10 +117,10 @@ def mix(inputs, graph, seconds, generated, start, place, place_volume, own_sound
         graph.append("[place][own]amix=inputs=2:normalize=0:duration=longest[bed]")
         bed = "[bed]"
     if voice and bed:
-        graph.append(f"[voice]asplit[key][say];{bed}[key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[low];"
-                     "[low][say]amix=inputs=2:normalize=0:duration=longest,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,alimiter=limit=0.9:level=0,apad[a]")
+        graph.append(f"[voice]asplit[key][say];{bed}[key]sidechaincompress=threshold=0.05:ratio=2:attack=80:release=900[low];"
+                     "[low][say]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.9:level=0,apad[a]")
     else:
-        graph.append(f"{'[voice]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,' if voice else bed or 'anullsrc=r=48000:cl=stereo,'}alimiter=limit=0.9:level=0,apad[a]")
+        graph.append(f"{'[voice]' if voice else bed or 'anullsrc=r=48000:cl=stereo,'}alimiter=limit=0.9:level=0,apad[a]")
 
 
 def sound_bed(tracks, target, seconds) -> Path:
@@ -111,7 +130,7 @@ def sound_bed(tracks, target, seconds) -> Path:
         inputs += ["-i", path]
         level = -24 if kind == "music" and len(tracks) > 1 else -17
         fade = 1 if kind == "music" else 0.15
-        graph.append(f"[{index}:a]{STEREO},loudnorm=I={level}:TP=-1.5:LRA=11,{STEREO},apad,atrim=0:{length:.3f},afade=t=in:d=0.1,afade=t=out:st={length - fade:.3f}:d={fade}[t{index}]")
+        graph.append(f"[{index}:a]{STEREO},{gain(path, level)},apad,atrim=0:{length:.3f},afade=t=in:d=0.1,afade=t=out:st={length - fade:.3f}:d={fade}[t{index}]")
     effects = [f"[t{index}]" for index, track in enumerate(tracks) if track[0] == "effects"]
     labels = [f"[t{index}]" for index, track in enumerate(tracks) if track[0] == "music"]
     if len(effects) > 1:

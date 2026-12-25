@@ -35,7 +35,7 @@ SOUNDS = {
 }
 MUSIC = {
     "No music": "N/A", "Soft piano": "a slow, soft solo piano", "Upbeat": "an upbeat modern instrumental with crisp percussion",
-    "Cinematic": "restrained cinematic strings that slowly rise", "Indian flute and tabla": "a gentle bansuri flute with light tabla",
+    "Cinematic": "restrained cinematic strings that slowly rise", "Christmas, warm": "warm gentle Christmas instrumental with soft sleigh bells, celesta, acoustic guitar and light strings, 90 BPM, joyful and tender", "Indian flute and tabla": "a gentle bansuri flute with light tabla",
 }
 NARRATOR, ON_CAMERA, NO_VOICE = "Narrator", "Person on camera speaks", "No voice"
 SPEAKERS = [NARRATOR, ON_CAMERA, NO_VOICE]
@@ -418,6 +418,10 @@ def sound_tasks(idea, seconds, sounds, music) -> list[dict]:
         tasks.append({"kind": "music", "seconds": seconds, "settings": {**base, "model_type": "stable_audio3_small", "duration_seconds": seconds,
                       "prompt": f"TrackType: Music, VocalType: Instrumental, {MUSIC[music]}, clean recording, gentle ending"}})
     return tasks
+
+
+# How strongly the voice may reshape the face: (noise, audio guidance). More also means the face may differ more from the original.
+LIPS = {"Natural": (0.8, 4.0), "Strong": (0.9, 6.0), "Strongest": (0.96, 7.5)}
 
 
 def lip_settings(video) -> dict:

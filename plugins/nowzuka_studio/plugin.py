@@ -132,12 +132,26 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                 tracks.append((task["kind"], task["seconds"], generate(task["settings"], progress, label, start + step * index, start + step * (index + 1))))
             return finish.sound_bed(tracks, folder / "bed.wav", length) if tracks else None
 
-        def move_lips(source, voice, seconds, folder, progress, start, end):
-            """The same video with a mouth that follows the voice."""
-            voiced = finish.replace_sound(source, folder / "voiced.mp4", seconds, None, 0, None, 0, voice)
-            return generate(director.lip_settings(voiced), progress, "Lips", start, end)
+        def record(words, voice, language, own_voice, progress, end):
+            return own_voice or generate(director.voice_settings(words, voice, language), progress, "Voice", 0.0, end)
 
-        def add_sound(source, idea, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level, folder, progress):
+        def move_lips(source, voice, seconds, folder, progress, start, end, strength):
+            """The same video with a mouth that follows the voice. The tool's own settings keep the original mouth, so they are raised for this task only."""
+            voiced = finish.replace_sound(source, folder / "voiced.mp4", seconds, None, 0, None, 0, voice)
+            tools = self.server_config.setdefault("spatial_upsamplers", {})
+            before = tools.get("taomate_fvsr")
+            noise, guidance = director.LIPS[strength]
+            # 512 fits a face in a 1080p Reel, and 1024 takes several times longer
+            tools["taomate_fvsr"] = {**(before or {}), "noise": noise, "audio_guidance": guidance, "working_size": "512"}
+            try:
+                return generate(director.lip_settings(voiced), progress, "Lips", start, end)
+            finally:
+                if before is None:
+                    tools.pop("taomate_fvsr", None)
+                else:
+                    tools["taomate_fvsr"] = before
+
+        def add_sound(source, idea, speaker, words, voice, language, own_voice, lips, sounds, music, sound_level, own_sound, own_level, folder, progress):
             info = finish.probe(source)
             if not info["width"]:
                 raise ValueError("That file has no video.")
@@ -146,10 +160,12 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             fitted, start = None, 0.0
             if speaker != director.NO_VOICE:
                 start = 0.4
-                recording = generate(director.voice_settings(words, voice, language), progress, "Voice", 0.0, start)
-                fitted = finish.fit_voice(recording, folder / "voice.wav", director.voice_speed(finish.probe(recording)["seconds"], length), director.VOICE_LEAD, info["seconds"])
+                recording = record(words, voice, language, own_voice, progress, start)
+                speed = director.voice_speed(finish.probe(recording)["seconds"], length)
+                fitted = finish.fit_voice(recording, folder / "voice.wav", speed, director.VOICE_LEAD, info["seconds"])
                 if speaker == director.ON_CAMERA:
-                    source, start = move_lips(source, fitted, info["seconds"], folder, progress, start, 0.85), 0.85
+                    dry, fitted = fitted, finish.fit_voice(recording, folder / "scene.wav", speed, director.VOICE_LEAD, info["seconds"], finish.IN_SCENE)
+                    source, start = move_lips(source, dry, info["seconds"], folder, progress, start, 0.85, lips), 0.85
             try:
                 bed = make_bed(idea, length, sounds, music, folder, progress, start, 0.95)
             except (Stopped, *ERRORS) as error:
@@ -161,18 +177,18 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                 raise ValueError("Choose a sound, music or a voice first.")
             return finish.replace_sound(source, self.new_file("sound"), info["seconds"], bed, sound_level / 100, own_sound, own_level / 100, fitted)
 
-        def make(mode, model, idea, person, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level, progress=WangpProgress()):
+        def make(mode, model, idea, person, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, own_voice, lips, sounds, music, sound_level, own_sound, own_level, progress=WangpProgress()):
             def work():
                 if mode == SOUND:
                     if not source:
                         raise ValueError("Choose the video to add sound to.")
                     with tempfile.TemporaryDirectory(prefix="nowzuka_") as name:
-                        target = add_sound(source, idea, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level, Path(name), progress)
+                        target = add_sound(source, idea, speaker, words, voice, language, own_voice, lips, sounds, music, sound_level, own_sound, own_level, Path(name), progress)
                     return str(target), {"file": str(target), "idea": idea, "direction": {}}, gr.update(visible=True), None, []
                 length, extend, on_camera = director.check_seconds(seconds), mode == EXTEND, speaker == director.ON_CAMERA
                 if extend and not source:
                     raise ValueError("Choose the video to extend.")
-                spoken = None if speaker == director.NO_VOICE else director.voice_settings(words, voice, language)
+                spoken = speaker != director.NO_VOICE
                 with tempfile.TemporaryDirectory(prefix="nowzuka_") as name:
                     folder, tail, original, fitted, guide, bed, start = Path(name), None, source, None, None, None, 0.0
                     size, frame = director.finished_size(shape, clarity), shape
@@ -197,10 +213,13 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                         script, direction = director.write_script(MEMORY, director.with_person(idea, person), length, speaker, sounds or [], music, extend)
                     if spoken:
                         start = 0.05
-                        recording = generate(spoken, progress, "Voice", 0.0, start)
+                        recording = record(words, voice, language, own_voice, progress, start)
                         speed = director.voice_speed(finish.probe(recording)["seconds"], length)
                         full = director.frame_count(director.part_count(length)) / director.FPS + 1
                         fitted = finish.fit_voice(recording, folder / "voice.wav", speed, director.VOICE_LEAD, full)
+                        dry = fitted
+                        if on_camera and model != director.H3:
+                            fitted = finish.fit_voice(recording, folder / "scene.wav", speed, director.VOICE_LEAD, full, finish.IN_SCENE)
                         if on_camera:  # H3's timeline starts with the repeated end of the source
                             before = director.TAIL_FRAMES / director.FPS if extend else 0
                             guide = finish.fit_voice(recording, folder / "guide.wav", speed, director.VOICE_LEAD + before, full + before)
@@ -214,7 +233,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                         raw = finish.join_shots(clips, folder / "shots.mp4", length)
                         if on_camera:
                             try:
-                                raw = move_lips(raw, fitted, length, folder, progress, 0.71, 0.9)
+                                raw = move_lips(raw, dry, length, folder, progress, 0.71, 0.9, lips)
                             except (Stopped, *ERRORS) as error:
                                 gr.Warning(f"The video was saved without lip sync. Use {SOUND} to try again. {error}")
                         try:
@@ -240,8 +259,9 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             return (story, gr.update(visible=extend or sound, label="Video to add sound to" if sound else "Video to extend"), gr.update(visible=not extend),
                     gr.update(maximum=director.MAX_EXTENSION if extend else director.MAX_SECONDS, value=5), "Add sound" if sound else "Extend video" if extend else "Make video", gr.update(visible=False), gr.update(visible=not sound), gr.update(visible=not sound), gr.update(visible=not sound))
 
-        def check(mode, model, idea, source, seconds, speaker, words):
+        def check(mode, model, idea, source, seconds, speaker, words, own_voice):
             """Ask for what is missing, or go straight on."""
+            words = words or ("recorded" if own_voice else "")
             if mode == SOUND:
                 if not source:
                     raise gr.Error("Choose the video to add sound to.")
@@ -313,6 +333,9 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                             with gr.Row():
                                 voice = gr.Dropdown(list(director.VOICES), value=next(iter(director.VOICES)), label="Voice")
                                 language = gr.Dropdown(list(director.LANGUAGES), value=next(iter(director.LANGUAGES)), label="Language")
+                            own_voice = gr.Audio(label="Or use your own recording", sources=["upload", "microphone"], type="filepath")
+                            gr.Markdown("A real person's recording always sounds the most natural. It is used instead of the words above.")
+                            lips = gr.Radio(list(director.LIPS), value="Strong", label="Lip movement", info="For Person on camera speaks. Stronger follows the words more and may change the face a little.")
                             voice_button = gr.Button("Listen to the voice first")
                             voice_audio = gr.Audio(label="Voice", interactive=False)
                     with gr.Tab("Sound"):
@@ -391,10 +414,10 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             button.click(lambda path, last, kind=kind: reuse(kind, path, last), inputs=[video, made], outputs=[mode, source, idea], show_progress="hidden").success(
                 show_mode, inputs=[mode], outputs=mode_outputs, show_progress="hidden")
         WangpProgress.bind(voice_button.click, test_voice, inputs=[words, voice, language, seconds], outputs=[voice_audio], component=status)
-        make_button.click(check, inputs=[mode, model, idea, source, seconds, speaker, words], outputs=[go, ask, ask_story, ask_voice, skip_button], show_progress="hidden")
+        make_button.click(check, inputs=[mode, model, idea, source, seconds, speaker, words, own_voice], outputs=[go, ask, ask_story, ask_voice, skip_button], show_progress="hidden")
         answer_button.click(answer, inputs=[idea, words, who, where, action, say, speaker], outputs=[idea, words, go, ask, who, where, action, say], show_progress="hidden")
         skip_button.click(lambda: (time.time(), gr.update(visible=False)), outputs=[go, ask], show_progress="hidden")
-        WangpProgress.bind(go.change, make, inputs=[mode, model, idea, person, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level],
+        WangpProgress.bind(go.change, make, inputs=[mode, model, idea, person, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, own_voice, lips, sounds, music, sound_level, own_sound, own_level],
                            outputs=[video, made, review, verdict, reasons], component=status)
         stop_button.click(stop, queue=False)
         gr.on([verdict.input, reasons.input], rate, inputs=[made, verdict, reasons], outputs=[reasons], show_progress="hidden")
