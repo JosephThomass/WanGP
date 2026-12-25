@@ -361,7 +361,7 @@ def wan_settings(prompt, model, shape, clarity, detail) -> dict:
     if model not in (WAN_SMALL, WAN_LARGE) or shape not in FORMATS or clarity not in CLARITY or detail not in DETAIL:
         raise ValueError("Unknown choice.")
     settings = {"prompt": prompt, "multi_prompts_gen_type": "FG", "resolution": FORMATS[shape][1], "video_length": 81, "guidance_phases": 1, "image_mode": 0, "seed": -1,
-                "prompt_enhancer": "", "sample_solver": "unipc", "spatial_upsampling": "" if clarity == P720 else "vae*2"}
+                "prompt_enhancer": "", "sample_solver": "unipc", "spatial_upsampling": ""}  # WanGP's Wan upscaling decoder is for pictures only, so 1080p is enlarged while finishing
     if model == WAN_LARGE:  # with its accelerator: few steps and no guidance pass
         return {**settings, "model_type": "t2v", "num_inference_steps": DETAIL[detail], "guidance_scale": 1, "flow_shift": 2, "activated_loras": [WAN_ACCELERATOR], "loras_multipliers": "1"}
     return {**settings, "model_type": "t2v_1.3B", "num_inference_steps": {"Fast": 16, "Balanced": 24, "Best": 30}[detail], "guidance_scale": 5, "flow_shift": 5,
