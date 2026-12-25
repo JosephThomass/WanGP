@@ -129,7 +129,7 @@ def _caption_file(folder, text, position, width, height, style="Simple", begin=0
     text = text.replace("\\", "/").replace("{", "(").replace("}", ")").strip().replace("\r", "").replace("\n", "\\N")
     title = style == TEXT_STYLES[1]
     if title:  # rises gently while it fades in, over a soft shadow, and fades out before the end
-        base = {"Bottom": 0.84, "Middle": 0.5, "Top": 0.16}[position] * height
+        base = {"Bottom": 0.74 if height > width * 1.5 else 0.86, "Middle": 0.5, "Top": 0.16}[position] * height  # Instagram covers the bottom fifth of a Reel
         rise = height * 0.012
         text = f"{{\\an5\\blur1.2\\fad(700,500)\\move({width / 2:.0f},{base + rise:.0f},{width / 2:.0f},{base:.0f},0,900)}}{text}"
     stamp = lambda seconds: f"{int(seconds // 3600)}:{int(seconds // 60 % 60):02d}:{seconds % 60:05.2f}"

@@ -99,9 +99,9 @@ def mix(inputs, graph, seconds, generated, start, place, place_volume, own_sound
         bed = "[bed]"
     if voice and bed:
         graph.append(f"[voice]asplit[key][say];{bed}[key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[low];"
-                     "[low][say]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.9:level=0,apad[a]")
+                     "[low][say]amix=inputs=2:normalize=0:duration=longest,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,alimiter=limit=0.9:level=0,apad[a]")
     else:
-        graph.append(f"{'[voice]' if voice else bed or 'anullsrc=r=48000:cl=stereo,'}alimiter=limit=0.9:level=0,apad[a]")
+        graph.append(f"{'[voice]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000,' if voice else bed or 'anullsrc=r=48000:cl=stereo,'}alimiter=limit=0.9:level=0,apad[a]")
 
 
 def sound_bed(tracks, target, seconds) -> Path:
