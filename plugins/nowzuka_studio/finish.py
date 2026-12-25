@@ -15,7 +15,7 @@ STEREO = "aresample=48000,aformat=channel_layouts=stereo"
 LOOKS = {
     "Natural": ("", 0, 0, 0),
     "Cinematic": ("curves=all='0/0.02 0.25/0.21 0.5/0.5 0.75/0.8 1/0.98',colorbalance=rs=-0.05:gs=0.01:bs=0.07:rm=0.03:bm=-0.03:rh=0.05:gh=0.02:bh=-0.06,eq=saturation=0.95", 0.4, "PI/9", 5),
-    "Warm and festive": ("curves=all='0/0.02 0.25/0.23 0.5/0.53 0.75/0.81 1/0.99',colorbalance=rs=0.03:bs=-0.03:rm=0.06:gm=0.01:bm=-0.07:rh=0.06:gh=0.03:bh=-0.08,eq=saturation=1.05", 0.5, "PI/10", 4),
+    "Warm and festive": ("curves=all='0/0.01 0.25/0.24 0.5/0.51 0.75/0.77 1/1',colorbalance=rs=0.01:bs=-0.01:rm=0.025:bm=-0.03:rh=0.025:gh=0.01:bh=-0.03,eq=saturation=1.0", 0.15, "PI/12", 3),
     "Moody": ("curves=all='0/0 0.25/0.16 0.5/0.42 0.75/0.73 1/0.95',colorbalance=rs=-0.06:gs=0.01:bs=0.09:rm=-0.02:bm=0.02:rh=0.03:bh=-0.03,eq=saturation=0.75", 0.3, "PI/7", 6),
 }
 
@@ -128,7 +128,7 @@ def sound_bed(tracks, target, seconds) -> Path:
     inputs, graph, labels = [], [], []
     for index, (kind, length, path) in enumerate(tracks):
         inputs += ["-i", path]
-        level = -24 if kind == "music" and len(tracks) > 1 else -17
+        level = -20 if kind == "music" and len(tracks) > 1 else -17
         fade = 1 if kind == "music" else 0.15
         graph.append(f"[{index}:a]{STEREO},{gain(path, level)},apad,atrim=0:{length:.3f},afade=t=in:d=0.1,afade=t=out:st={length - fade:.3f}:d={fade}[t{index}]")
     effects = [f"[t{index}]" for index, track in enumerate(tracks) if track[0] == "effects"]

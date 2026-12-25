@@ -404,7 +404,8 @@ def wan_settings(prompt, model, shape, clarity, detail, seed=-1) -> dict:
 
 
 def sound_tasks(idea, seconds, sounds, music) -> list[dict]:
-    """Separate sound for a silent video: one effects track for each scene (one in all when it does not follow the scene), then the music."""
+    """Separate sound for a silent video: one effects track for each scene (one in all when it does not follow the scene), then the music.
+    Each is made longer than needed, because generated sound dies away before its end. The extra is cut off."""
     if music not in MUSIC or any(sound not in SOUNDS for sound in sounds):
         raise ValueError("Unknown sound.")
     seconds, tasks = check_seconds(seconds), []
@@ -420,11 +421,11 @@ def sound_tasks(idea, seconds, sounds, music) -> list[dict]:
         starts = [next(index for index in range(parts) if index * len(scenes) // parts == number) * 5 for number in range(len(scenes))] + [seconds]
         for scene, start, end in zip(scenes, starts, starts[1:]):
             heard = " ".join(_sentence(part) for part in (f"Realistic location recording, close and natural: {scene}" if scene else "", extra.capitalize()) if part)
-            tasks.append({"kind": "effects", "seconds": end - start, "settings": {**base, "model_type": "stable_audio3_small_sfx", "duration_seconds": end - start,
+            tasks.append({"kind": "effects", "seconds": end - start, "settings": {**base, "model_type": "stable_audio3_small_sfx", "duration_seconds": end - start + 3,
                           "prompt": f"TrackType: SFX, {heard} No music, no voices."}})
     if music != "No music":
-        tasks.append({"kind": "music", "seconds": seconds, "settings": {**base, "model_type": "stable_audio3_small", "duration_seconds": seconds,
-                      "prompt": f"TrackType: Music, VocalType: Instrumental, {MUSIC[music]}, clean recording, gentle ending"}})
+        tasks.append({"kind": "music", "seconds": seconds, "settings": {**base, "model_type": "stable_audio3_small", "duration_seconds": seconds + 10,
+                      "prompt": f"TrackType: Music, VocalType: Instrumental, {MUSIC[music]}, clean recording"}})
     return tasks
 
 
