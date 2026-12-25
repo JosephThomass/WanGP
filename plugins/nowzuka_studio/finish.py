@@ -111,19 +111,21 @@ def replace_sound(source, target, seconds, place, place_volume, own_sound, own_v
     return Path(target)
 
 
-def finish_video(source, target, size, seconds, voice=None, place_volume=0.6, own_sound=None, own_volume=0.6, sharpen=0.0, skip_frames=0, stretch=False, place=None, grain=0) -> Path:
+def finish_video(source, target, size, seconds, voice=None, place_volume=0.6, own_sound=None, own_volume=0.6, sharpen=0.0, skip_frames=0, stretch=False, place=None, natural=False) -> Path:
     """One finished file at the exact size and length.
 
     place_volume: level of the generated sound (0 removes it). It dips while the voice speaks, and so does own_sound, which repeats to fill
     the video. skip_frames: leave out the start that repeats the source of an extension. stretch: undo the small stretch of working_tail.
-    place: a separate sound file for a video without generated sound. grain: fine camera noise that hides the too-clean look."""
+    place: a separate sound file for a video without generated sound. natural: softer edges, calmer colours and fine
+    camera noise, for Wan's hard, glossy look."""
     width, height = size
     info, start = probe(source), skip_frames / FPS
     if info["seconds"] < start + seconds - 0.1:
         raise RuntimeError(f"The generated video is only {info['seconds']:.1f} seconds long.")
     fill = f"scale={width}:{height}:flags=lanczos" if stretch else f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}"
-    sharp = f",unsharp=5:5:{sharpen}:5:5:0" if sharpen else ""
-    sharp += f",noise=c0s={grain}:c0f=t+u" if grain else ""
+    sharp = ",gblur=sigma=1.1,eq=saturation=0.8:contrast=0.95:brightness=0.01" if natural else ""
+    sharp += f",unsharp=5:5:{sharpen}:5:5:0" if sharpen else ""
+    sharp += ",noise=c0s=4:c0f=t+u" if natural else ""
     inputs, graph = ["-i", source], [f"[0:v]trim=start_frame={skip_frames},setpts=PTS-STARTPTS,{fill}{sharp},setsar=1,format=yuv420p[v]"]
     mix(inputs, graph, seconds, "0:a" if info["audio"] else None, start, place, place_volume, own_sound, own_volume, voice)
     ffmpeg(*inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{seconds:.3f}", "-r", FPS, *ENCODE, *SOUND, target)

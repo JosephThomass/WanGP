@@ -13,7 +13,6 @@ from . import director, editor, finish, learning, screen
 ROOT = Path(__file__).resolve().parents[2]
 MEMORY = director.Memory(ROOT / "settings" / "nowzuka_studio.json")
 NEW, EXTEND, SOUND = "New video", "Extend a video", "Add sound to a video"
-GRAIN = 5  # light camera noise on Wan pictures
 ERRORS = (ValueError, RuntimeError, OSError)
 
 
@@ -209,7 +208,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                     target = self.new_file("extended" if extend else "video")
                     part = folder / "part.mp4" if extend else target
                     finish.finish_video(raw, part, size, length, fitted, 0 if on_camera or not sounds and music == 'No music' else sound_level / 100, own_sound, own_level / 100, director.SHARPEN[sharpen],
-                                        director.TAIL_FRAMES if extend else 0, extend, bed, GRAIN if wan else 0)
+                                        director.TAIL_FRAMES if extend else 0, extend, bed, wan)
                     if extend:
                         finish.join(original, part, target)
                     made = {"file": str(target), "idea": idea, "direction": direction}
@@ -308,7 +307,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                         shape = gr.Radio(list(director.FORMATS), value=next(iter(director.FORMATS)), label="Instagram format")
                         clarity = gr.Radio([director.P720, director.P1080], value=director.P1080, label="Resolution")
                         detail = gr.Radio(list(director.DETAIL), value="Balanced", label="Detail")
-                        sharpen = gr.Radio(list(director.SHARPEN), value="Light", label="Sharpening")
+                        sharpen = gr.Radio(list(director.SHARPEN), value="Off", label="Sharpening")
                 with gr.Column(visible=False, elem_id="nz-ask") as ask:
                     gr.Markdown("### A few details will make this better")
                     with gr.Column(visible=False) as ask_story:
