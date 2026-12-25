@@ -1,14 +1,16 @@
 {
   "name": "Nowzuka Studio",
   "author": "Joseph Thomas",
-  "version": "1.1.0",
-  "description": "Turn one idea into a realistic 5, 10 or 15 second video with sound. Varies the camera, light and story, and avoids recent choices.",
-  "type": ["app"],
+  "version": "2.0.0",
+  "description": "Make realistic 1080p Instagram videos with a voice, 5 to 60 seconds long, from a short idea.",
+  "type": [
+    "app"
+  ],
   "date": "2026-12-25",
   "wan2gp_version": "",
   "info_card": {
-    "tagline": "One Idea, One Realistic Video",
-    "description": "Type an idea, choose a real-life look and get a finished clip made with MiniMax H3.",
-    "details": "Reels and Shorts · Up to 15 Seconds · Live-Action Looks"
+    "tagline": "Instagram Videos With a Voice",
+    "description": "Write what the video shows and what the voice says, choose the exact length and Instagram format, and get a finished 1080p file.",
+    "details": "Reels, Posts and Stories · 5 to 60 Seconds · Narrator or Lip Sync"
   }
 }

@@ -1,16 +1,21 @@
 # Nowzuka Studio
 
-A WanGP tab that turns one idea into a realistic video. It only shows what suits a 6 GB graphics card and 24 GB of RAM.
+A WanGP tab that makes realistic Instagram videos with a voice, from 5 to 60 seconds, on a 6 GB graphics card and 24 GB of RAM.
 
-| Model | Length | Sound | Notes |
+1. **Voice:** OmniVoice speaks your words first. If they do not fit the chosen length, you are told before any video work starts.
+2. **Video:** MiniMax H3 HyperFlow 14B makes joined 5-second parts. One line of the idea is one scene.
+3. **Finish:** FFmpeg fills the Instagram frame, mixes the voice over the location sound and cuts to the exact length. The file ends in `_instagram.mp4`, beside the original in WanGP's outputs folder.
+
+| Quality | Reel is generated at | Decoded at | Finished at |
 | --- | --- | --- | --- |
-| MiniMax H3 HyperFlow 14B | 5, 10 or 15 seconds | Yes | About 20 GB or more to download on first use. Uses the small text encoder. |
-| Wan 2.1 14B with a 4-step accelerator | 5 seconds | No | Uses the regular Wan 2.1 model and a small accelerator file. |
+| Draft | 480x832 | 480x832 | 1080x1920 |
+| High clarity | 480x832 | 960x1664 | 1080x1920 |
+| Ultra clarity | 736x1280 | 1472x2560 | 1080x1920 |
 
-Enable it in **Apps & PlugIn Manager** and restart WanGP. In **Configuration > Performance**, keep **Smart Inputs Chunker** on **Auto**.
+**Person on camera speaks** draws the lips to the recorded voice. Lip sync is not guaranteed. Models download on first use.
 
-Start with a 5-second **Quick test**. **Best** adds steps and doubles the width and height while decoding. 10 and 15 seconds are made as joined 5-second parts to save memory.
+Enable the tab in **Apps & PlugIn Manager** and restart WanGP. In **Configuration > Performance**, keep **Smart Inputs Chunker** on **Auto**.
 
-Each video gets its own camera, light, opening, story moment and ending. Recent choices are kept in `settings/nowzuka_studio.json` on your PC (not in Git) and avoided. Edit the lists in `director.py` to add your own.
+Recent choices are kept in `settings/nowzuka_studio.json` on your PC (not in Git) and avoided. Edit the lists in `director.py` to add your own.
 
 WanGP is by DeepBeepMeep and is used under the WanGP Community License 2.0 (see `LICENSE.txt`).

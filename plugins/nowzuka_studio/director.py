@@ -1,4 +1,4 @@
-"""Turns one idea into MiniMax H3 prompts and task settings. No Gradio, GPU or WanGP imports, so it can be tested alone."""
+"""Turns one idea into voice and MiniMax H3 video settings. No Gradio, GPU or WanGP imports, so it can be tested alone."""
 from __future__ import annotations
 
 import json
@@ -9,22 +9,29 @@ import threading
 from pathlib import Path
 
 FPS = 24
-# H3 frame counts follow 107 + 17n. 362 frames (15.08 s) is the longest official length of one generation.
-FRAMES = {5: 124, 10: 243, 15: 362}
-LINKED_WINDOW = 141  # 5 s of new frames plus the 18-frame overlap, on the H3 frame grid
-SHAPES = {"Vertical 9:16": "480x832", "Wide 16:9": "832x480"}
-H3, WAN = "MiniMax H3: up to 15 seconds, with sound", "Wan 2.1: 5 seconds, no sound"
-ENGINES = [H3, WAN]
-BEST, QUICK = "Best (sharper, slower)", "Quick test"
-QUALITIES = [BEST, QUICK]
-WAN_ACCELERATOR = "https://huggingface.co/DeepBeepMeep/Wan2.1/resolve/main/loras_accelerators/Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors"
-LOOKS = ["Everyday", "Documentary", "Cinematic"]
-MUSIC = {
-    "No music": "N/A",
-    "Upbeat": "An upbeat instrumental with crisp percussion that builds to a clean final hit.",
-    "Cinematic": "A restrained cinematic instrumental, low strings rising to one clear final chord.",
-    "Calm": "A soft, slow instrumental with gentle keys that fades under the last moment.",
+MIN_SECONDS, MAX_SECONDS = 5, 60
+# Name: (finished size, working size, larger working size). Working sizes are multiples of 32 and are doubled while decoding.
+FORMATS = {
+    "Reel or Story 9:16": ((1080, 1920), "480x832", "736x1280"),
+    "Feed post 4:5": ((1080, 1350), "640x800", "896x1120"),
+    "Square post 1:1": ((1080, 1080), "640x640", "896x896"),
+    "Wide 16:9": ((1920, 1080), "832x480", "1280x736"),
 }
+DRAFT, HIGH, ULTRA = "Draft: check the idea", "High clarity", "Ultra clarity (much slower)"
+QUALITIES = [DRAFT, HIGH, ULTRA]
+NARRATOR, ON_CAMERA, NO_VOICE = "Narrator", "Person on camera speaks", "No voice"
+SPEAKERS = [NARRATOR, ON_CAMERA, NO_VOICE]
+VOICES = {
+    "Woman, warm": "female, young adult, moderate pitch", "Woman, deep": "female, middle-aged, low pitch",
+    "Man, friendly": "male, young adult, moderate pitch", "Man, deep": "male, middle-aged, low pitch",
+}
+LANGUAGES = {"English (Indian accent)": ("english", ", indian accent"), "English (American accent)": ("english", ", american accent"),
+             "English (British accent)": ("english", ", british accent"), "Hindi": ("hindi", ""), "Malayalam": ("auto", "")}
+VOICE_SEED = 4242  # a fixed seed keeps the page's voice as steady as the model allows
+VOICE_LEAD = 0.3  # seconds of quiet before the first word
+MAX_SPEEDUP = 1.15
+LINKED_WINDOW = 141  # 5 s of new frames plus the 18-frame overlap, on the H3 frame grid
+LOOKS = ["Everyday", "Documentary", "Cinematic"]
 HISTORY_LIMIT = 60
 
 # Every look is live-action. Nothing here asks for animation, fantasy or impossible events.
@@ -126,79 +133,118 @@ def choose_direction(realism, history, rng) -> dict:
     return {name: _pick(pool, history, rng) for name, pool in pools.items()}
 
 
-def speech_warning(line) -> str:
-    words, room = len(clean(line).split()), 10  # 0.4 s a word plus a second of margin, in the 5-second closing part
-    return f"The spoken line has {words} words. About {room} fit in the closing part, so it may be cut off or rushed." if words > room else ""
+def check_seconds(seconds) -> int:
+    seconds = int(seconds)
+    if not MIN_SECONDS <= seconds <= MAX_SECONDS:
+        raise ValueError(f"Choose a length from {MIN_SECONDS} to {MAX_SECONDS} seconds.")
+    return seconds
 
 
-def build_prompt(idea, direction, seconds, engine=H3, look="", line="", language="English", music="No music") -> str:
-    idea, look, line = clean(idea), clean(look), clean(line)
-    if not idea:
+def part_count(seconds) -> int:
+    return -(-check_seconds(seconds) // 5)
+
+
+def frame_count(parts) -> int:
+    """Frames of the joined parts, on the H3 grid (107 + 17n). The first gives 124 frames and the others 123."""
+    frames = 124 + 123 * (parts - 1)
+    return 107 + 17 * -(-(frames - 107) // 17)
+
+
+def voice_settings(text, voice, language) -> dict:
+    text = re.sub(r"(?i)speaker\s*\d+\s*:", " ", clean(text)).strip()
+    if not text:
+        raise ValueError("Write what the voice should say, or choose No voice.")
+    if voice not in VOICES or language not in LANGUAGES:
+        raise ValueError("Unknown voice or language.")
+    mode, accent = LANGUAGES[language]
+    return {"model_type": "omnivoice", "prompt": text, "alt_prompt": VOICES[voice] + accent, "model_mode": mode, "audio_prompt_type": "",
+            "multi_prompts_gen_type": "FG", "num_inference_steps": 32, "duration_seconds": 0, "seed": VOICE_SEED, "prompt_enhancer": ""}
+
+
+def voice_speed(voice_seconds, seconds) -> float:
+    """How much faster the voice must play to fit, or an error that names the length it needs."""
+    room = check_seconds(seconds) - VOICE_LEAD - 0.2
+    speed = max(1.0, voice_seconds / room)
+    if speed <= MAX_SPEEDUP:
+        return speed
+    needed = int(-(-(voice_seconds + VOICE_LEAD + 0.2) // 1))
+    advice = f"Choose at least {needed} seconds or shorten the words." if needed <= MAX_SECONDS else "Shorten the words."
+    raise ValueError(f"The voice takes {voice_seconds:.0f} seconds, but the video is {seconds} seconds. {advice}")
+
+
+def split_scenes(idea) -> list[str]:
+    return [scene for scene in map(clean, re.split(r"[\r\n]+", str(idea or ""))) if scene]
+
+
+def build_prompt(idea, direction, seconds, speaker=NARRATOR, look="", rng=random) -> str:
+    """One H3 prompt per 5-second part. Each line of the idea is a scene, and the scenes share the length evenly."""
+    scenes, parts, look = split_scenes(idea), part_count(seconds), clean(look)
+    if not scenes:
         raise ValueError("Write your idea first.")
-    if seconds not in FRAMES:
-        raise ValueError("Choose 5, 10 or 15 seconds.")
-    if music not in MUSIC:
-        raise ValueError("Unknown music choice.")
+    if len(scenes) > parts:
+        raise ValueError(f"{len(scenes)} scenes need at least {len(scenes) * 5} seconds. Use fewer lines or a longer video.")
+    if speaker not in SPEAKERS:
+        raise ValueError("Unknown voice choice.")
+    on_camera = speaker == ON_CAMERA
     style = f"{REAL} Shot as {direction['style']}. Lighting: {direction['light']}." + (f" Series look: {_sentence(look)}" if look else "")
-    opening = f"{_sentence(idea)} Opening: {direction['hook']}. Camera: {direction['camera']}."
-    turn = f"Then {direction['turn']}."
-    if engine == WAN:
-        if seconds != 5:
-            raise ValueError("Wan 2.1 makes 5-second videos on this laptop. Choose MiniMax H3 for 10 or 15 seconds.")
-        return f"{_sentence(idea)} {style} Camera: {direction['camera']}. {turn}"
-    if engine != H3:
-        raise ValueError("Unknown model.")
-    speech = f" The main character, or an off-screen narrator if there is none, says clearly (S1) <d>[{clean(language) or 'English'}] {line}</d>" if line else ""
-    keep = "Keep the same subject, face, clothes, colours and place."
-    ending = f"The scene ends on {direction['ending']}.{speech}"
-    sound = "overall_soundscape: Realistic location sound that matches each visible action and the place" + (", kept low under the voice." if line else ".")
-    score = f"non_diegetic_music: {MUSIC[music]}"
-
-    def block(shots):
-        return "\n".join((f"integrated_multimodal_description: {shots}", sound, score))
-
-    if seconds == 5:
-        return block(f"[Shot 1] {style} {opening} {turn} {ending}")
-    # 10 and 15 seconds are joined 5-second windows, which keeps the memory peak close to that of one 5-second clip.
-    # The 18-frame overlap carries picture and sound across each join.
-    follow = f"[Shot 1] Continue directly from <Picture 1>. {keep} {style} The scene is: {_sentence(idea)}"
-    parts = [block(f"[Shot 1] {style} {opening}")]
-    if seconds == 15:
-        parts += [block(f"{follow} {turn}"), block(f"{follow} {ending}")]
+    if on_camera:
+        voice = " The main person faces the camera and is visibly speaking with natural lip movements synchronized, relaxed expression and small natural gestures."
+        sound = "overall_soundscape: One clear speaking voice, close and clean."
     else:
-        parts.append(block(f"{follow} {turn} {ending}"))
-    commands = ["[/duration=5s]"] + ["[/duration=5s,/overlap=18]"] * (len(parts) - 1)
+        voice = " Nobody speaks. Lips stay closed or in natural silent movement."
+        sound = "overall_soundscape: Realistic location sound that matches each visible action and the place. No voices, no narration."
     anchor = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n"
-    return "\n\n".join(f"{command}{anchor if index else ''}{part}" for index, (command, part) in enumerate(zip(commands, parts)))
+    cameras, blocks, previous, run = [direction["camera"]], [], None, 0
+    for index in range(parts):
+        scene_index = index * len(scenes) // parts
+        # A hard cut every 15 seconds stops small errors building up through the joins. A person speaking stays in one take.
+        cut = index > 0 and (scene_index != previous or run == 3 and not on_camera)
+        if index == 0 or cut:
+            run = 0
+            if cut:
+                cameras.append(rng.choice([camera for camera in CAMERAS if camera != cameras[-1]]))
+        scene, camera = _sentence(scenes[scene_index]), cameras[-1]
+        if index == 0:
+            command, text = "[/duration=5s]", f"[Shot 1] {style} {scene} Opening: {direction['hook']}. Camera: {camera}."
+        elif cut:
+            command, text = "[/duration=5s,/new_shot]", f"[Shot 1] {style} {scene} Keep the same main subject, face and clothes as described. Camera: {camera}."
+        else:
+            command = "[/duration=5s,/overlap=18]" + anchor
+            text = f"[Shot 1] Continue directly from <Picture 1>. Keep the same subject, face, clothes, colours and place. {style} The scene is: {scene}"
+        if index == parts - 1:
+            text += f" The scene ends on {direction['ending']}."
+        elif index > 0 or parts == 1:
+            text += f" Then {TURNS[(TURNS.index(direction['turn']) + index - 1) % len(TURNS)]}."
+        blocks.append("\n".join((f"{command}integrated_multimodal_description: {text}{voice}", sound, "non_diegetic_music: N/A")))
+        previous, run = scene_index, run + 1
+    return "\n\n".join(blocks)
 
 
-def write_script(memory: Memory, idea, realism, seconds, engine, look, line, language, music, rng=None) -> str:
-    """One prompt with a fresh direction, remembered so that later videos avoid it."""
+def write_script(memory: Memory, idea, realism, seconds, speaker, look, rng=None) -> str:
+    """A prompt with a fresh direction, remembered so that later videos avoid it."""
+    rng = rng or random.SystemRandom()
     with _lock:
         history = memory.load()["history"]
-        direction = choose_direction(realism, history, rng or random.SystemRandom())
-        script = build_prompt(idea, direction, seconds, engine, look, line, language, music)
+        direction = choose_direction(realism, history, rng)
+        script = build_prompt(idea, direction, seconds, speaker, look, rng)
         memory.save(history=history + list(direction.values()), look=clean(look))
     return script
 
 
-def build_settings(prompt, seconds, engine, shape, quality) -> dict:
-    prompt = str(prompt or "").strip()
-    if not prompt:
-        raise ValueError("The script is empty.")
-    if shape not in SHAPES or quality not in QUALITIES or engine not in ENGINES or seconds not in FRAMES:
+def video_settings(script, seconds, shape, quality, voice_path=None) -> dict:
+    """voice_path is given only for a person speaking on camera: H3 then draws the lips to that recording."""
+    script, parts = str(script or "").strip(), part_count(seconds)
+    if shape not in FORMATS or quality not in QUALITIES:
         raise ValueError("Unknown choice.")
-    settings = {"prompt": prompt, "multi_prompts_gen_type": "PW", "resolution": SHAPES[shape], "guidance_scale": 1, "guidance_phases": 1,
-                "image_mode": 0, "seed": -1, "prompt_enhancer": ""}
-    if engine == WAN:
-        if seconds != 5 or "integrated_multimodal_description:" in prompt:
-            raise ValueError("This script is for MiniMax H3. Press Write script again for Wan 2.1, at 5 seconds.")
-        # The accelerator needs 4 steps and no guidance pass: 4 model passes instead of the default 60.
-        return {**settings, "multi_prompts_gen_type": "FG", "model_type": "t2v", "video_length": 81, "num_inference_steps": 4, "flow_shift": 2,
-                "activated_loras": [WAN_ACCELERATOR], "loras_multipliers": "1"}
-    best = quality == BEST
-    return {
-        **settings, "model_type": "minimax_h3_fl2va_hyperflow", "video_length": FRAMES[seconds], "num_inference_steps": 8 if best else 6,
-        "spatial_upsampling": "h3_vae*2" if best else "", "config": "text_encoder=distilled_4b",
-        "sliding_window_size": LINKED_WINDOW if seconds > 5 else FRAMES[5], "sliding_window_overlap": 18 if seconds > 5 else 1,
+    found = len(re.findall(r"integrated_multimodal_description:", script))
+    if found != parts or len(re.split(r"\n\s*\n", script)) != parts:
+        raise ValueError(f"The script has {found} parts, but {seconds} seconds needs {parts}. Press Write script again.")
+    settings = {
+        "model_type": "minimax_h3_fl2va_hyperflow", "prompt": script, "multi_prompts_gen_type": "PW", "resolution": FORMATS[shape][2 if quality == ULTRA else 1],
+        "video_length": frame_count(parts), "num_inference_steps": 6 if quality == DRAFT else 8, "guidance_scale": 1, "guidance_phases": 1, "image_mode": 0,
+        "seed": -1, "prompt_enhancer": "", "config": "text_encoder=distilled_4b", "spatial_upsampling": "" if quality == DRAFT else "h3_vae*2",
+        "sliding_window_size": LINKED_WINDOW if parts > 1 else 124, "sliding_window_overlap": 18 if parts > 1 else 1, "audio_prompt_type": "",
     }
+    if voice_path:
+        settings.update(audio_prompt_type="AS", audio_guide=str(voice_path))
+    return settings
