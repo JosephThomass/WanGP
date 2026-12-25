@@ -1,17 +1,16 @@
 # Nowzuka Studio
 
-A WanGP tab that turns one idea into a 5, 10 or 15 second video with sound, using MiniMax H3.
+A WanGP tab that turns one idea into a realistic video. It only shows what suits a 6 GB graphics card and 24 GB of RAM.
 
-## First use
+| Model | Length | Sound | Notes |
+| --- | --- | --- | --- |
+| MiniMax H3 HyperFlow 14B | 5, 10 or 15 seconds | Yes | About 20 GB or more to download on first use. Uses the small text encoder. |
+| Wan 2.1 14B with a 4-step accelerator | 5 seconds | No | Uses the regular Wan 2.1 model and a small accelerator file. |
 
-1. Open **Apps & PlugIn Manager**, find **Nowzuka Studio** under **Available Locally**, enable it and restart WanGP.
-2. On a PC with 24 GB of RAM or less, set the H3 **Text Encoder** to **Distilled Qwen3-VL-4B** (about 5 GB) in the model's configuration. The usual INT8 one is about 27 GB. The smaller one can miss prompt details.
-3. Start with 5 seconds and the lightest model. Move to 15 seconds once that works.
+Enable it in **Apps & PlugIn Manager** and restart WanGP. In **Configuration > Performance**, keep **Smart Inputs Chunker** on **Auto**.
 
-## How it varies videos
+Start with a 5-second **Quick test**. **Best** adds steps and doubles the width and height while decoding. 10 and 15 seconds are made as joined 5-second parts to save memory.
 
-Each video draws a style, camera move, light, opening, story turn and ending. Recent choices are kept in `settings/nowzuka_studio.json` on your PC (not in Git) and avoided. Add your own options to the lists in `director.py`.
-
-Prompts change direction and style. They do not retrain the model or guarantee a unique result.
+Each video gets its own camera, light, opening, story moment and ending. Recent choices are kept in `settings/nowzuka_studio.json` on your PC (not in Git) and avoided. Edit the lists in `director.py` to add your own.
 
 WanGP is by DeepBeepMeep and is used under the WanGP Community License 2.0 (see `LICENSE.txt`).
