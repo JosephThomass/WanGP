@@ -1,7 +1,7 @@
 {
   "name": "Nowzuka Studio",
   "author": "Joseph Thomas",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "description": "Make, extend, edit and repair realistic Instagram videos with a voice and sound.",
   "type": [
     "app"
@@ -11,6 +11,6 @@
   "info_card": {
     "tagline": "Instagram Videos With a Voice",
     "description": "Write what the video shows and what the voice says, choose the exact length and Instagram format, and get a finished 1080p file.",
-    "details": "Make and Extend · Frame Editing · Fix a Part With AI"
+    "details": "Make, Extend and Edit · Fix a Part With AI · Learns From Your Ratings"
   }
 }

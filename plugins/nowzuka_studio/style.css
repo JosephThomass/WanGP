@@ -1,0 +1,79 @@
+/* Nowzuka Studio. Everything is scoped to #nowzuka, so the rest of WanGP keeps its own look. */
+#nowzuka {
+  --nz-desk: #e8edf2; --nz-panel: #ffffff; --nz-ink: #16243b; --nz-soft: #56657c; --nz-rule: #cdd6e0; --nz-blue: #1d4fc4; --nz-blue-deep: #173f9c; --nz-blue-tint: #e3ebfb; --nz-sun: #f0ae2e;
+  --body-text-color: var(--nz-ink); --body-text-color-subdued: var(--nz-soft); --block-label-text-color: var(--nz-soft); --block-title-text-color: var(--nz-ink); --block-info-text-color: var(--nz-soft);
+  --block-background-fill: var(--nz-panel); --background-fill-primary: var(--nz-panel); --background-fill-secondary: var(--nz-desk); --input-background-fill: var(--nz-panel);
+  --border-color-primary: var(--nz-rule); --block-border-color: var(--nz-rule); --input-border-color: var(--nz-rule); --input-border-color-focus: var(--nz-blue);
+  --color-accent: var(--nz-blue); --slider-color: var(--nz-sun); --color-accent-soft: var(--nz-blue-tint);
+  --checkbox-background-color-selected: var(--nz-blue); --checkbox-border-color-selected: var(--nz-blue); --checkbox-label-background-fill: var(--nz-panel); --checkbox-label-background-fill-selected: var(--nz-blue-tint);
+  --checkbox-label-border-color-selected: var(--nz-blue); --checkbox-label-text-color-selected: var(--nz-ink); --checkbox-label-text-color: var(--nz-ink);
+  --button-primary-background-fill: var(--nz-blue); --button-primary-background-fill-hover: var(--nz-blue-deep); --button-primary-text-color: #fff; --button-primary-border-color: var(--nz-blue);
+  --button-secondary-background-fill: var(--nz-panel); --button-secondary-background-fill-hover: var(--nz-blue-tint); --button-secondary-text-color: var(--nz-ink); --button-secondary-border-color: var(--nz-rule);
+  --text-xs: 12px; --text-sm: 13px; --text-md: 14.5px; --text-lg: 16px; --block-label-text-size: 13px; --block-title-text-size: 14.5px; --block-info-text-size: 13px; --input-text-size: 14.5px;
+  --checkbox-border-color: #8896aa; --checkbox-background-color: var(--nz-panel); --neutral-200: #dbe2ea;
+  --block-shadow: none; --input-shadow: none; --button-primary-shadow: none; --button-secondary-shadow: none; --layout-gap: 14px;
+  max-width: 1320px; margin: 0 auto; padding: 18px 20px 32px; color: var(--nz-ink); background: var(--nz-desk); border-radius: 4px;
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Nirmala UI", system-ui, sans-serif;
+}
+.dark #nowzuka {
+  --nz-desk: #18202d; --nz-panel: #212b3b; --nz-ink: #e7edf6; --nz-soft: #a5b2c6; --nz-rule: #3a475b; --nz-blue: #4c7ff0; --nz-blue-deep: #6a96f5; --nz-blue-tint: #2a3d63; --nz-sun: #f3b840; --neutral-200: #3a475b;
+}
+#nowzuka .nz-plain, #nowzuka .nz-plain > .block, #nowzuka .block.nz-plain { background: none; border: 0; padding: 0; box-shadow: none; }
+
+/* Duration: the one loud element */
+#nowzuka #nz-duration { background: var(--nz-panel); border: 1px solid var(--nz-rule); border-radius: 4px; padding: 16px 20px 14px; gap: 8px; }
+#nowzuka #nz-duration .block, #nowzuka #nz-duration .form { background: none; border: 0; padding: 0; box-shadow: none; }
+#nowzuka .nz-head { display: flex; align-items: baseline; gap: 12px; color: var(--nz-soft); font-size: 14.5px; }
+#nowzuka .nz-head strong { font: 600 44px/1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--nz-ink); }
+#nowzuka .nz-count { margin-left: auto; }
+#nowzuka .nz-track { height: 46px; margin-top: 12px; background: repeating-linear-gradient(90deg, var(--nz-desk) 0 calc(100% / var(--nz-steps, 12) - 1px), var(--nz-rule) calc(100% / var(--nz-steps, 12) - 1px) calc(100% / var(--nz-steps, 12))); }
+#nowzuka .nz-fill { display: flex; gap: 2px; height: 100%; border-right: 3px solid var(--nz-ink); }
+#nowzuka .nz-scene { min-width: 0; padding: 0 10px; background: var(--nz-sun); color: #2b1d00; font-size: 13px; line-height: 46px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#nowzuka .nz-scene b { margin-right: 4px; color: inherit; font-weight: 700; }
+#nowzuka .nz-marks { position: relative; height: 20px; margin-top: 4px; color: var(--nz-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+#nowzuka .nz-marks i { position: absolute; transform: translateX(-50%); font-style: normal; }
+#nowzuka .nz-marks i:first-child { transform: none; }
+#nowzuka .nz-marks i:last-child { transform: translateX(-100%); }
+#nowzuka .nz-note { margin: 4px 0 0; color: #b3261e; font-weight: 600; }
+.dark #nowzuka .nz-note { color: #ff9d94; }
+#nowzuka #nz-seconds .min_value, #nowzuka #nz-seconds .max_value { display: none; }
+#nowzuka :is(#nz-seconds, #nz-frame), #nowzuka :is(#nz-seconds, #nz-frame) * { overflow: visible; }
+#nowzuka #nz-seconds .slider_input_container { margin: 10px 0 14px; }
+#nowzuka #nz-seconds input[type=range], #nowzuka #nz-frame input[type=range] { height: 10px; border-radius: 5px; }
+#nowzuka input[type=range]::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -6px; border: 3px solid var(--nz-panel); border-radius: 50%; background: var(--nz-ink); box-shadow: 0 0 0 1px var(--nz-ink); }
+#nowzuka input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border: 3px solid var(--nz-panel); border-radius: 50%; background: var(--nz-ink); }
+#nowzuka #nz-presets { gap: 8px; }
+#nowzuka #nz-presets button { flex: 0 0 auto; min-width: 64px; }
+
+/* Panels, tabs and buttons */
+#nowzuka .block { border-radius: 4px; }
+#nowzuka .form { border: 0; background: none; gap: 14px; box-shadow: none; }
+#nowzuka .form > .block { border: 1px solid var(--nz-rule); }
+#nowzuka button.lg, #nowzuka button.sm { border-radius: 4px; font-weight: 600; min-height: 40px; }
+#nowzuka button:is(.lg, .sm).secondary { background: var(--nz-panel); color: var(--nz-ink); border: 1px solid var(--nz-rule); }
+#nowzuka button:is(.lg, .sm).secondary:hover { background: var(--nz-blue-tint); border-color: var(--nz-blue); }
+#nowzuka button:is(.lg, .sm).primary { min-height: 48px; background: var(--nz-blue); color: #fff; border: 1px solid var(--nz-blue); font-size: 16px; }
+#nowzuka button:is(.lg, .sm).primary:hover { background: var(--nz-blue-deep); }
+#nowzuka button:is(.lg, .sm):disabled { opacity: 0.55; }
+#nowzuka [data-testid=block-info] { margin-left: 0; padding-left: 0; color: var(--nz-ink); font-weight: 600; }
+#nowzuka label.float, #nowzuka .block > label[data-testid=block-label] { background: var(--nz-panel); color: var(--nz-soft); border-color: var(--nz-rule); }
+#nowzuka :is(textarea, input:not([type=range], [type=radio], [type=checkbox])) { border-color: var(--nz-rule); }
+#nowzuka :is(textarea, input:not([type=range], [type=radio], [type=checkbox])):focus { border-color: var(--nz-blue); }
+#nowzuka button[role=tab] { font-size: 15px; font-weight: 600; color: var(--nz-soft); padding: 10px 14px; }
+#nowzuka button[role=tab].selected { color: var(--nz-ink); background: none; }
+#nowzuka button[role=tab].selected::after { background: var(--nz-blue); height: 3px; }
+#nowzuka .tabitem { border: 0; padding: 14px 0 0; }
+#nowzuka :is(button, input, textarea, label):focus-visible { outline: 3px solid var(--nz-blue); outline-offset: 2px; }
+#nowzuka #nz-recap { font-size: 14px; color: var(--nz-soft); }
+#nowzuka #nz-ask { background: var(--nz-panel); border: 1px solid var(--nz-blue); border-left-width: 5px; border-radius: 4px; padding: 16px; }
+#nowzuka #nz-ask .block { border: 0; padding: 0; }
+#nowzuka h3 { margin: 0 0 2px; font-size: 18px; font-weight: 650; color: var(--nz-ink); }
+#nowzuka #nz-monitor .block.video-container, #nowzuka #nz-monitor video { background: #0e1522; }
+@media (min-width: 1000px) { #nowzuka #nz-monitor { position: sticky; top: 12px; align-self: flex-start; } }
+@media (max-width: 700px) { #nowzuka { padding: 12px; } #nowzuka .nz-head strong { font-size: 34px; } #nowzuka .nz-count { display: none; } }
+#nowzuka #nz-presets button { font-size: 14.5px; }
+#nowzuka button.sm.secondary { font-size: 14px; }
+#nowzuka input:is([type=radio], [type=checkbox]):not(:checked) { border: 1.5px solid #8896aa; }
+#nowzuka .label-wrap > span { font-size: 14.5px; font-weight: 600; color: var(--nz-ink); }
+.dark #nowzuka .wangp-studio-field { background: var(--nz-panel); }
+#nowzuka .block span[data-testid=block-info] { color: var(--nz-ink); }

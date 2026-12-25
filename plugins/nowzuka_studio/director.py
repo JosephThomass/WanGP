@@ -8,6 +8,8 @@ import re
 import threading
 from pathlib import Path
 
+from . import learning
+
 FPS = 24
 MIN_SECONDS, MAX_SECONDS = 5, 60
 # Name: (1080p size, working size, larger working size). Working sizes are multiples of 32.
@@ -107,7 +109,7 @@ def _sentence(text: str) -> str:
 
 
 class Memory:
-    """Recent directions, in one small JSON file."""
+    """Recent directions, ratings and rules, in one small JSON file."""
 
     def __init__(self, path):
         self.path = Path(path)
@@ -118,8 +120,9 @@ class Memory:
         except (OSError, ValueError):
             data = {}
         data = data if isinstance(data, dict) else {}
-        history = data.get("history")
-        return {"history": [str(item) for item in history] if isinstance(history, list) else []}
+        history, ratings = data.get("history"), data.get("ratings")
+        return {"history": [str(item) for item in history] if isinstance(history, list) else [], "rules": str(data.get("rules") or ""),
+                "ratings": [item for item in ratings if isinstance(item, dict)] if isinstance(ratings, list) else []}
 
     def save(self, **changes) -> None:
         with _lock:
@@ -131,18 +134,18 @@ class Memory:
             os.replace(temporary, self.path)
 
 
-def _pick(options, history, rng):
-    """An option not used yet, or else one of the least recently used half."""
+def _pick(options, history, rng, scores):
+    """An option not used lately, more likely when it was rated well. Once all were used, one of the least recently used half."""
     fresh = [option for option in options if option not in history]
     if not fresh:
         last_used = {option: len(history) - history[::-1].index(option) for option in options}
         fresh = sorted(options, key=last_used.get)[: max(1, len(options) // 2)]
-    return rng.choice(fresh)
+    return rng.choices(fresh, weights=[scores.get(option, 0.5) ** 2 for option in fresh])[0]
 
 
-def choose_direction(history, rng) -> dict:
+def choose_direction(history, rng, scores=None) -> dict:
     pools = {"style": STYLES, "camera": CAMERAS, "light": LIGHTS, "hook": HOOKS, "turn": TURNS, "ending": ENDINGS}
-    return {name: _pick(pool, history, rng) for name, pool in pools.items()}
+    return {name: _pick(pool, history, rng, scores or {}) for name, pool in pools.items()}
 
 
 def check_seconds(seconds) -> int:
@@ -197,7 +200,7 @@ def sound_lines(speaker, sounds, music) -> str:
     return f"overall_soundscape: {_sentence(chosen.capitalize()) + ' No voices, no narration.' if chosen else 'N/A'}\nnon_diegetic_music: {MUSIC[music]}"
 
 
-def build_prompt(idea, direction, seconds, speaker=NARRATOR, sounds=(MATCH,), music="No music", extend=False, rng=random) -> str:
+def build_prompt(idea, direction, seconds, speaker=NARRATOR, sounds=(MATCH,), music="No music", extend=False, rng=random, rules="") -> str:
     """One H3 prompt per 5-second part. Each line of the idea is a scene, and the scenes share the length evenly.
     extend: the first part continues the end of an existing video instead of opening a new one."""
     scenes, parts = split_scenes(idea), part_count(seconds)
@@ -210,6 +213,7 @@ def build_prompt(idea, direction, seconds, speaker=NARRATOR, sounds=(MATCH,), mu
     on_camera, sound = speaker == ON_CAMERA, sound_lines(speaker, sounds, music)
     # An extension keeps the look it finds in the source, so it gets no lens or light of its own.
     style = REAL if extend else f"{REAL} Shot as {direction['style']}. Lighting: {direction['light']}."
+    style += f" {_sentence(clean(rules))}" if clean(rules) else ""
     voice = (" The main person faces the camera and is visibly speaking with natural lip movements synchronized, relaxed expression and small natural gestures."
              if on_camera else " Nobody speaks. Lips stay closed or in natural silent movement.")
     anchor = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n"
@@ -237,15 +241,27 @@ def build_prompt(idea, direction, seconds, speaker=NARRATOR, sounds=(MATCH,), mu
     return "\n\n".join(blocks)
 
 
-def write_script(memory: Memory, idea, seconds, speaker, sounds, music, extend=False, rng=None) -> str:
-    """A prompt with a fresh direction, remembered so that later videos avoid it."""
+def write_script(memory: Memory, idea, seconds, speaker, sounds, music, extend=False, rng=None) -> tuple[str, dict]:
+    """The prompt and the direction behind it. Later videos avoid the direction for a while, and ratings make its parts more or less likely."""
     rng = rng or random.SystemRandom()
     with _lock:
-        history = memory.load()["history"]
-        direction = choose_direction(history, rng)
-        script = build_prompt(idea, direction, seconds, speaker, sounds, music, extend, rng)
-        memory.save(history=history + list(direction.values()))
-    return script
+        saved = memory.load()
+        direction = choose_direction(saved["history"], rng, learning.scores(saved["ratings"]))
+        script = build_prompt(idea, direction, seconds, speaker, sounds, music, extend, rng, saved["rules"])
+        memory.save(history=saved["history"] + list(direction.values()))
+    return script, direction
+
+
+def missing(idea, speaker, words) -> tuple[bool, bool]:
+    """What to ask before making a video: whether the idea is too thin, and whether the voice has nothing to say."""
+    return len(clean(idea).split()) < 6, speaker != NO_VOICE and not clean(words)
+
+
+def with_answers(idea, who, where, action) -> str:
+    """Put the answers into the idea's first scene."""
+    scenes, answers = split_scenes(idea), [clean(who), clean(action), f"Place: {clean(where)}" if clean(where) else ""]
+    first = " ".join(_sentence(part) for part in [scenes[0] if scenes else "", *answers] if part)
+    return "\n".join([first, *scenes[1:]])
 
 
 def finished_size(shape, clarity) -> tuple[int, int]:

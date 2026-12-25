@@ -13,6 +13,11 @@ A WanGP tab that makes, extends, edits and repairs realistic Instagram videos on
 - *Fix this part:* choose up to 5 seconds, paint over the bad area if only that should change, and describe how it should look. H3 redraws it and only the chosen frames and area are replaced.
 - Trim, colour, sharpening, volume and text. Hindi and Malayalam text works.
 
+**Learn**
+- Rate a finished video. Styles, cameras, light and story moments you like are used more often, and disliked ones less.
+- *Always follow* adds your own rules to every new video.
+- *Training clips* collects videos with a description beside each one, in `nowzuka_training` in the outputs folder. This does not train the model: that needs a separate run on a larger graphics card. Use only clips you have the right to use.
+
 | Resolution | Reel is generated at | Decoded at | Finished at |
 | --- | --- | --- | --- |
 | 720p | 480x832 | 480x832 | 720x1280 |
@@ -21,6 +26,6 @@ A WanGP tab that makes, extends, edits and repairs realistic Instagram videos on
 
 Finished files are named `nowzuka_...mp4` in WanGP's outputs folder. Models download on first use. In **Configuration > Performance**, keep **Smart Inputs Chunker** on **Auto**.
 
-Recent camera and light choices are kept in `settings/nowzuka_studio.json` on your PC (not in Git) and avoided. Edit the lists in `director.py` to add your own.
+Recent choices, ratings and rules are kept in `settings/nowzuka_studio.json` on your PC, not in Git. Recent camera and light choices are avoided. Edit the lists in `director.py` to add your own.
 
 WanGP is by DeepBeepMeep and is used under the WanGP Community License 2.0 (see `LICENSE.txt`).
