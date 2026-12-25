@@ -77,6 +77,12 @@ STYLES = [
 # Wan looks most real as plain phone and documentary footage: polished lighting, thin focus and big camera moves give it away.
 WAN_REAL = ("Ordinary live-action footage of a real place, recorded on a phone. Soft natural skin, plain fabric, gentle focus, natural motion blur, "
             "muted true-to-life colour.")
+# Framing: (what Wan is told, whether it shows a person)
+FRAMING = {
+    "Person, close": ("Filmed close, from the waist up, with the main person large in the frame, in sharp focus and in view from start to finish.", True),
+    "Person, full view": ("Filmed from a few steps away, with the main person in view from head to toe, in sharp focus, from start to finish.", True),
+    "Place or object": ("The place or object fills the frame in sharp focus. No people in view.", False),
+}
 WAN_STYLES = STYLES[:6]
 CAMERAS = [
     "a slow, steady push-in", "a smooth sideways tracking move", "a gentle quarter-circle around the subject", "a low angle that rises to eye level",
@@ -89,7 +95,7 @@ LIGHTS = [
     "sunlight through a window into a darker room", "wet evening street with reflected shop lights", "bright midday sun with crisp shadows",
     "pale early-morning light with light haze", "warm indoor bulbs at night", "dappled shade under trees",
 ]
-WAN_LIGHTS = ["soft overcast daylight", "ordinary flat midday light", "open shade on a bright day", "plain early-morning light", "plain indoor light from a window"]
+WAN_LIGHTS = ["soft overcast daylight", "ordinary flat midday light", "open shade on a bright day", "plain early-morning light", "bright daylight with a thin layer of cloud"]
 HOOKS = [
     "the action is already under way in the first frame", "the first frame is a very close real detail of the main action",
     "someone or something passes close to the lens and clears the view", "everything is quiet except for one clear movement",
@@ -335,38 +341,51 @@ def fix_settings(prompt, frames, shape, detail, change, guide, mask, sharp, lips
     }
 
 
-def wan_prompts(idea, direction, seconds, rules="", rng=random, speaks=False) -> list[str]:
+def with_person(idea, person) -> str:
+    """The same description of the main person in every scene: the model draws each shot alone and only knows what its own prompt says."""
+    person = clean(person)
+    return "\n".join(f"{_sentence(person)} {scene}" for scene in split_scenes(idea)) if person else idea
+
+
+def wan_prompts(idea, direction, seconds, rules="", rng=random, speaks=False, framing="Person, close") -> list[str]:
     """One plain prompt for each 5-second clip. Wan cannot continue a clip, so each one is its own shot of the scene."""
     scenes, parts = split_scenes(idea), part_count(seconds)
     if not scenes:
         raise ValueError("Write what the video shows.")
     if len(scenes) > parts:
         raise ValueError(f"{len(scenes)} scenes need at least {len(scenes) * 5} seconds. Use fewer lines or a longer video.")
+    if framing not in FRAMING:
+        raise ValueError("Unknown framing.")
+    distance, people = FRAMING[framing]
+    if speaks and not people:
+        raise ValueError("A person can only speak when one is in view. Choose a Person framing on the Story tab.")
+    face = " The person faces the camera and speaks to it with a natural expression." if speaks else " Calm, relaxed face with a natural expression." if people else ""
+    look = WAN_REAL if people else WAN_REAL.replace("Soft natural skin, plain fabric, gentle focus", "Plain, worn materials")
     camera, prompts = direction["camera"], []
     for index in range(parts):
         if index:
             camera = rng.choice([other for other in WAN_CAMERAS if other != camera])
         # One simple action: extra story beats make Wan invent objects. Without the second sentence it often shows only hands.
-        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} Filmed close, from the waist up, with the main person or subject large in the frame, in sharp focus and in view from start to finish. {'The person faces the camera and speaks to it' if speaks else 'Calm, relaxed face'} with a natural expression. The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
-                       f"{_sentence(direction['style'].capitalize())} {WAN_REAL}" + (f" {_sentence(clean(rules))}" if clean(rules) else ""))
+        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} {distance}{face} The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
+                       f"{_sentence(direction['style'].capitalize())} {look}" + (f" {_sentence(clean(rules))}" if clean(rules) else ""))
     return prompts
 
 
-def write_wan_scripts(memory: Memory, idea, seconds, rng=None, speaks=False) -> tuple[list[str], dict]:
+def write_wan_scripts(memory: Memory, idea, seconds, rng=None, speaks=False, framing="Person, close") -> tuple[list[str], dict]:
     rng = rng or random.SystemRandom()
     with _lock:
         saved = memory.load()
         direction = choose_direction(saved["history"], rng, learning.scores(saved["ratings"]), wan=True)
-        prompts = wan_prompts(idea, direction, seconds, saved["rules"], rng, speaks)
+        prompts = wan_prompts(idea, direction, seconds, saved["rules"], rng, speaks, framing)
         memory.save(history=saved["history"] + list(direction.values()))
     return prompts, direction
 
 
-def wan_settings(prompt, model, shape, clarity, detail) -> dict:
-    """81 frames at 16 a second: just over 5 seconds."""
+def wan_settings(prompt, model, shape, clarity, detail, seed=-1) -> dict:
+    """81 frames at 16 a second: just over 5 seconds. Shots of one video share a seed, which keeps their people and light alike."""
     if model not in (WAN_SMALL, WAN_LARGE) or shape not in FORMATS or clarity not in CLARITY or detail not in DETAIL:
         raise ValueError("Unknown choice.")
-    settings = {"prompt": prompt, "multi_prompts_gen_type": "FG", "resolution": FORMATS[shape][2 if clarity == ULTRA and model == WAN_LARGE else 1], "video_length": 81, "guidance_phases": 1, "image_mode": 0, "seed": -1,
+    settings = {"prompt": prompt, "multi_prompts_gen_type": "FG", "resolution": FORMATS[shape][2 if clarity == ULTRA and model == WAN_LARGE else 1], "video_length": 81, "guidance_phases": 1, "image_mode": 0, "seed": seed,
                 "prompt_enhancer": "", "sample_solver": "unipc", "spatial_upsampling": ""}  # WanGP's Wan upscaling decoder is for pictures only, so 1080p is enlarged while finishing
     if model == WAN_LARGE:  # its accelerator was trained for exactly 4 LCM steps without guidance. Other solvers or more steps carve lines into skin and cloth.
         return {**settings, "model_type": "t2v", "num_inference_steps": 4, "sample_solver": "lcm", "guidance_scale": 1, "flow_shift": 5, "activated_loras": [WAN_ACCELERATOR], "loras_multipliers": "1"}

@@ -121,15 +121,25 @@ def _lay(picture, strokes) -> Image.Image:
     return picture
 
 
-def _caption_file(folder, text, position, width, height) -> str:
+TEXT_STYLES = ["Simple", "Cinematic title"]
+
+
+def _caption_file(folder, text, position, width, height, style="Simple", begin=0.0, end=0.0) -> str:
     """Subtitles are drawn by libass, which joins Hindi and Malayalam letters correctly. Nirmala UI is Windows' font for them."""
     text = text.replace("\\", "/").replace("{", "(").replace("}", ")").strip().replace("\r", "").replace("\n", "\\N")
-    size, margin = round(min(width, height) * 0.065), round(height * 0.12)
+    title = style == TEXT_STYLES[1]
+    if title:  # rises gently while it fades in, over a soft shadow, and fades out before the end
+        base = {"Bottom": 0.84, "Middle": 0.5, "Top": 0.16}[position] * height
+        rise = height * 0.012
+        text = f"{{\\an5\\blur1.2\\fad(700,500)\\move({width / 2:.0f},{base + rise:.0f},{width / 2:.0f},{base:.0f},0,900)}}{text}"
+    stamp = lambda seconds: f"{int(seconds // 3600)}:{int(seconds // 60 % 60):02d}:{seconds % 60:05.2f}"
+    span = f"{stamp(begin + 0.4)},{stamp(end - 0.15)}" if title and end - begin > 2 else "0:00:00.00,9:00:00.00"
+    size, margin = round(min(width, height) * (0.085 if title else 0.065)), round(height * 0.12)
     (Path(folder) / "caption.ass").write_text(
         f"[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\n\n[V4+ Styles]\n"
         "Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV\n"
-        f"Style: Caption,Nirmala UI,{size},&H00FFFFFF,&H00000000,&H64000000,-1,1,{max(2, size // 14)},1,{POSITIONS[position]},{width // 14},{width // 14},{margin}\n\n"
-        f"[Events]\nFormat: Layer,Start,End,Style,Text\nDialogue: 0,0:00:00.00,9:00:00.00,Caption,{text}\n", encoding="utf-8")
+        f"Style: Caption,Nirmala UI,{size},&H00FFFFFF,&H00000000,&H64000000,-1,1,{max(2, size // (26 if title else 14))},{max(2, size // 22) if title else 1},{POSITIONS[position]},{width // 14},{width // 14},{margin}\n\n"
+        f"[Events]\nFormat: Layer,Start,End,Style,Text\nDialogue: 0,{span},Caption,{text}\n", encoding="utf-8")
     return "caption.ass"
 
 
@@ -242,7 +252,7 @@ def keep_fix(project, first, last, start, generated, area) -> dict:
     return {**project, "changes": project["changes"] + [{"kind": "fix", "first": first, "last": last, "folder": str(folder)}]}
 
 
-def save(project, target, start=0.0, end=0.0, brightness=0.0, contrast=1.0, colour=1.0, sharpen=0.0, caption="", position="Bottom", volume=1.0, progress=None) -> Path:
+def save(project, target, start=0.0, end=0.0, brightness=0.0, contrast=1.0, colour=1.0, sharpen=0.0, caption="", position="Bottom", volume=1.0, progress=None, look="Natural", text_style="Simple") -> Path:
     """Write the edited video. start and end are seconds of the original to keep between; end 0 keeps everything to the end."""
     width, height, total = project["width"], project["height"], project["frames"]
     first, stop = round(start * FPS), min(total, round(end * FPS)) if end else total
@@ -253,9 +263,11 @@ def save(project, target, start=0.0, end=0.0, brightness=0.0, contrast=1.0, colo
     filters = [f"eq=brightness={brightness:.3f}:contrast={contrast:.3f}:saturation={colour:.3f}"] if (brightness, contrast, colour) != (0, 1, 1) else []
     if sharpen:
         filters.append(f"unsharp=5:5:{sharpen}:5:5:0")
-    if caption.strip():
-        filters.append(f"subtitles={_caption_file(project['folder'], caption, position, width, height)}")
-    graph = f"[0:v]{','.join(filters + ['format=yuv420p'])}[v]"
+    words = [f"subtitles={_caption_file(project['folder'], caption, position, width, height, text_style, 0, len(kept) / FPS)}"] if caption.strip() else []
+    if finish.LOOKS[look][0]:  # the text stays clean on top of the graded picture
+        graph = f"[0:v]{','.join(filters + ['format=yuv420p'])}[plain];{finish.grade(look, width, height, 'plain', 'graded')};[graded]{','.join(words + ['format=yuv420p'])}[v]"
+    else:
+        graph = f"[0:v]{','.join(filters + words + ['format=yuv420p'])}[v]"
     # The sound of removed frames goes with them, so voice and picture stay together.
     spans, sound = [], []
     for index in kept:

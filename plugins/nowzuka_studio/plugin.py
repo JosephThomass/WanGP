@@ -1,3 +1,4 @@
+import random
 import tempfile
 import time
 from datetime import datetime
@@ -141,6 +142,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             if not info["width"]:
                 raise ValueError("That file has no video.")
             length = director.check_seconds(round(info["seconds"]))
+            director.sound_tasks(idea, length, sounds or [], music)  # a wrong choice is reported now, not after the slow steps
             fitted, start = None, 0.0
             if speaker != director.NO_VOICE:
                 start = 0.4
@@ -148,12 +150,18 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                 fitted = finish.fit_voice(recording, folder / "voice.wav", director.voice_speed(finish.probe(recording)["seconds"], length), director.VOICE_LEAD, info["seconds"])
                 if speaker == director.ON_CAMERA:
                     source, start = move_lips(source, fitted, info["seconds"], folder, progress, start, 0.85), 0.85
-            bed = make_bed(idea, length, sounds, music, folder, progress, start, 0.95)
+            try:
+                bed = make_bed(idea, length, sounds, music, folder, progress, start, 0.95)
+            except (Stopped, *ERRORS) as error:
+                if not fitted:
+                    raise
+                bed = None  # keep the voice and the lips
+                gr.Warning(f"The voice was saved without background sound. {error}")
             if not bed and not fitted and not own_sound:
                 raise ValueError("Choose a sound, music or a voice first.")
             return finish.replace_sound(source, self.new_file("sound"), info["seconds"], bed, sound_level / 100, own_sound, own_level / 100, fitted)
 
-        def make(mode, model, idea, source, seconds, shape, clarity, detail, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level, progress=WangpProgress()):
+        def make(mode, model, idea, person, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level, progress=WangpProgress()):
             def work():
                 if mode == SOUND:
                     if not source:
@@ -184,9 +192,9 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                     wan = model != director.H3
                     if wan:
                         director.sound_tasks(idea, length, sounds or [], music)  # a wrong choice is reported now, not after the picture is made
-                        scripts, direction = director.write_wan_scripts(MEMORY, idea, length, speaks=on_camera)
+                        scripts, direction = director.write_wan_scripts(MEMORY, director.with_person(idea, person), length, speaks=on_camera, framing=framing)
                     else:
-                        script, direction = director.write_script(MEMORY, idea, length, speaker, sounds or [], music, extend)
+                        script, direction = director.write_script(MEMORY, director.with_person(idea, person), length, speaker, sounds or [], music, extend)
                     if spoken:
                         start = 0.05
                         recording = generate(spoken, progress, "Voice", 0.0, start)
@@ -197,10 +205,11 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                             before = director.TAIL_FRAMES / director.FPS if extend else 0
                             guide = finish.fit_voice(recording, folder / "guide.wav", speed, director.VOICE_LEAD + before, full + before)
                     if wan:
+                        seed = random.randrange(1, 2 ** 31)
                         clips, step = [], ((0.7 if on_camera else 0.9) - start) / len(scripts)
                         for index, script in enumerate(scripts):
                             label = f"Shot {index + 1} of {len(scripts)}" if len(scripts) > 1 else "Video"
-                            clips.append(generate(director.wan_settings(script, model, shape, clarity, detail), progress, label, start + step * index, start + step * (index + 1)))
+                            clips.append(generate(director.wan_settings(script, model, shape, clarity, detail, seed), progress, label, start + step * index, start + step * (index + 1)))
                         progress(0.7 if on_camera else 0.9, desc="Smoothing the movement")
                         raw = finish.join_shots(clips, folder / "shots.mp4", length)
                         if on_camera:
@@ -218,7 +227,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                     target = self.new_file("extended" if extend else "video")
                     part = folder / "part.mp4" if extend else target
                     finish.finish_video(raw, part, size, length, fitted, 0 if on_camera and not wan or not sounds and music == 'No music' else sound_level / 100, own_sound, own_level / 100, director.SHARPEN[sharpen],
-                                        director.TAIL_FRAMES if extend else 0, extend, bed, wan)
+                                        director.TAIL_FRAMES if extend else 0, extend, bed, wan, "Natural" if extend else look)
                     if extend:
                         finish.join(original, part, target)
                     made = {"file": str(target), "idea": idea, "direction": direction}
@@ -229,7 +238,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             extend, sound = mode == EXTEND, mode == SOUND
             story = gr.update(label="What the video shows") if sound else gr.update(label="What happens next" if extend else "What the video shows", value="")
             return (story, gr.update(visible=extend or sound, label="Video to add sound to" if sound else "Video to extend"), gr.update(visible=not extend),
-                    gr.update(maximum=director.MAX_EXTENSION if extend else director.MAX_SECONDS, value=5), "Add sound" if sound else "Extend video" if extend else "Make video", gr.update(visible=False), gr.update(visible=not sound), gr.update(visible=not sound))
+                    gr.update(maximum=director.MAX_EXTENSION if extend else director.MAX_SECONDS, value=5), "Add sound" if sound else "Extend video" if extend else "Make video", gr.update(visible=False), gr.update(visible=not sound), gr.update(visible=not sound), gr.update(visible=not sound))
 
         def check(mode, model, idea, source, seconds, speaker, words):
             """Ask for what is missing, or go straight on."""
@@ -293,6 +302,10 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                     with gr.Tab("Story"):
                         idea = gr.Textbox(label="What the video shows", lines=5, info="Each line is one scene. Say who, where and what happens.",
                                           placeholder="An old tea seller in Fort Kochi pours chai from high up\nCustomers laugh and drink as rain begins")
+                        with gr.Column() as shot_box:
+                            framing = gr.Radio(list(director.FRAMING), value=next(iter(director.FRAMING)), label="Camera", info="Faces look best close. Choose Place or object for scenes without people.")
+                            person = gr.Textbox(label="Main person", placeholder="A Malayali fisherman of about 60, dark brown skin, short grey hair, white stubble, faded blue shirt",
+                                                info="Optional. Used in every scene, so the person changes less between shots.")
                     with gr.Tab("Voice"):
                         speaker = gr.Radio(director.SPEAKERS, value=director.NO_VOICE, label="Who speaks", info="Person on camera speaks also moves the lips. The voice and lip models download the first time.")
                         with gr.Column(visible=False) as voice_box:
@@ -317,6 +330,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                         shape = gr.Radio(list(director.FORMATS), value=next(iter(director.FORMATS)), label="Instagram format")
                         clarity = gr.Radio(director.CLARITY, value=director.ULTRA, label="Resolution", info="Ultra draws the picture itself larger, which faces need. The others enlarge a smaller picture.")
                         detail = gr.Radio(list(director.DETAIL), value="Balanced", label="Detail", visible=False)
+                        look = gr.Radio(list(finish.LOOKS), value="Cinematic", label="Film look", info="Colour grade, glow, vignette and film grain. It can also be added to a finished video on the Edit page.")
                         sharpen = gr.Radio(list(director.SHARPEN), value="Off", label="Sharpening")
                 with gr.Column(visible=False, elem_id="nz-ask") as ask:
                     gr.Markdown("### A few details will make this better")
@@ -357,7 +371,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
         for value, button in presets:
             button.click(lambda kind, value=value: min(value, director.MAX_EXTENSION) if kind == EXTEND else value, inputs=[mode], outputs=[seconds], show_progress="hidden")
 
-        mode_outputs = [idea, source, shape, seconds, make_button, ask, duration, picture_tab]
+        mode_outputs = [idea, source, shape, seconds, make_button, ask, duration, picture_tab, shot_box]
         mode.input(show_mode, inputs=[mode], outputs=mode_outputs, show_progress="hidden")
         speaker.change(lambda choice, kind: (gr.update(visible=choice != director.NO_VOICE), gr.update(visible=choice != director.ON_CAMERA or kind != director.H3)), inputs=[speaker, model],
                        outputs=[voice_box, sound_box], show_progress="hidden")
@@ -380,7 +394,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
         make_button.click(check, inputs=[mode, model, idea, source, seconds, speaker, words], outputs=[go, ask, ask_story, ask_voice, skip_button], show_progress="hidden")
         answer_button.click(answer, inputs=[idea, words, who, where, action, say, speaker], outputs=[idea, words, go, ask, who, where, action, say], show_progress="hidden")
         skip_button.click(lambda: (time.time(), gr.update(visible=False)), outputs=[go, ask], show_progress="hidden")
-        WangpProgress.bind(go.change, make, inputs=[mode, model, idea, source, seconds, shape, clarity, detail, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level],
+        WangpProgress.bind(go.change, make, inputs=[mode, model, idea, person, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level],
                            outputs=[video, made, review, verdict, reasons], component=status)
         stop_button.click(stop, queue=False)
         gr.on([verdict.input, reasons.input], rate, inputs=[made, verdict, reasons], outputs=[reasons], show_progress="hidden")
@@ -501,12 +515,12 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
         def undo(project, number):
             return changed(project, number, lambda p: {**p, "changes": p["changes"][:-1]})
 
-        def save(project, start, end, brightness, contrast, colour, sharpen, caption, position, volume, progress=WangpProgress()):
+        def save(project, start, end, brightness, contrast, colour, look, sharpen, caption, text_style, position, volume, progress=WangpProgress()):
             def work():
                 if not project:
                     raise ValueError("Choose a video first.")
                 return str(editor.save(project, self.new_file("edited"), start or 0, end or 0, brightness / 100, 1 + contrast / 100, 1 + colour / 100, director.SHARPEN[sharpen],
-                                       caption or "", position, volume / 100, progress)), gr.update(visible=True)
+                                       caption or "", position, volume / 100, progress, look, text_style)), gr.update(visible=True)
             return attempt(work)
 
         project = gr.State(None)
@@ -542,12 +556,14 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                             with gr.Row():
                                 start = gr.Number(value=0, label="Start at second")
                                 end = gr.Number(value=0, label="End at second")
+                            look = gr.Radio(list(finish.LOOKS), value="Natural", label="Film look")
                             brightness = gr.Slider(-30, 30, value=0, step=1, label="Brightness")
                             contrast = gr.Slider(-50, 50, value=0, step=1, label="Contrast")
                             colour = gr.Slider(-100, 100, value=0, step=1, label="Colour")
                             volume = gr.Slider(0, 150, value=100, step=5, label="Volume")
                             sharpen = gr.Radio(list(director.SHARPEN), value="Off", label="Sharpening")
                             caption = gr.Textbox(label="Text on the video", lines=2)
+                            text_style = gr.Radio(editor.TEXT_STYLES, value="Cinematic title", label="Text style")
                             position = gr.Radio(list(editor.POSITIONS), value="Bottom", label="Text position")
                     play_button = gr.Button("Play this part")
                     part = gr.Video(label="This part, with half a second around it", height=300, interactive=False, visible=False)
@@ -574,5 +590,5 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
         hold_button.click(hold, inputs=[project, number, last], outputs=[project, canvas, changes])
         delete_button.click(delete, inputs=[project, number, last], outputs=[project, canvas, changes])
         undo_button.click(undo, inputs=[project, number], outputs=[project, canvas, changes])
-        WangpProgress.bind(save_button.click, save, inputs=[project, start, end, brightness, contrast, colour, sharpen, caption, position, volume], outputs=[saved, result], component=status)
+        WangpProgress.bind(save_button.click, save, inputs=[project, start, end, brightness, contrast, colour, look, sharpen, caption, text_style, position, volume], outputs=[saved, result], component=status)
         return source, saved, extend_button, (open_video, opened)

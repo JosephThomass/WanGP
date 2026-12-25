@@ -11,6 +11,8 @@ A WanGP tab that makes, extends, edits and repairs realistic Instagram videos on
 **Make**
 - *New video:* 5 to 60 seconds. One line of the idea is one scene. H3 HyperFlow 14B makes joined 5-second parts.
 - *Extend a video:* adds 5 to 30 seconds that continue from the last two seconds. The original is kept and the two are joined.
+- *Camera and Main person:* choose close, full view or a scene without people, and describe the person once for every shot.
+- *Film look:* Natural, Cinematic, Warm and festive or Moody: colour grade, glow, vignette and grain. The Edit page adds it, and an animated title, to any finished video.
 - *Voice:* a narrator, or **Person on camera speaks**, which also moves the lips with TaoMate-FVSR (MiniMax H3 makes its own lip sync). English, Hindi and Malayalam.
 - *Sound:* background sounds, music, or your own file. They dip while the voice speaks. For Wan they are made separately with Stable Audio 3, which cannot see the picture, so they follow your description. **Add sound to a video** does the same for a finished video.
 

@@ -11,6 +11,26 @@ SOUND = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
 STEREO = "aresample=48000,aformat=channel_layouts=stereo"
 
 
+# Colour grades. Each: (curves and colour, strength of the glow around bright areas, vignette angle, film grain)
+LOOKS = {
+    "Natural": ("", 0, 0, 0),
+    "Cinematic": ("curves=all='0/0.02 0.25/0.21 0.5/0.5 0.75/0.8 1/0.98',colorbalance=rs=-0.05:gs=0.01:bs=0.07:rm=0.03:bm=-0.03:rh=0.05:gh=0.02:bh=-0.06,eq=saturation=0.95", 0.4, "PI/9", 5),
+    "Warm and festive": ("curves=all='0/0.02 0.25/0.23 0.5/0.53 0.75/0.81 1/0.99',colorbalance=rs=0.03:bs=-0.03:rm=0.06:gm=0.01:bm=-0.07:rh=0.06:gh=0.03:bh=-0.08,eq=saturation=1.05", 0.5, "PI/10", 4),
+    "Moody": ("curves=all='0/0 0.25/0.16 0.5/0.42 0.75/0.73 1/0.95',colorbalance=rs=-0.06:gs=0.01:bs=0.09:rm=-0.02:bm=0.02:rh=0.03:bh=-0.03,eq=saturation=0.75", 0.3, "PI/7", 6),
+}
+
+
+def grade(look, width, height, source, target) -> str:
+    """A filter graph from [source] to [target] that gives the picture a film look. Empty for Natural."""
+    colours, glow, vignette, grain = LOOKS[look]
+    if not colours:
+        return ""
+    small = f"{width // 8 * 2}:{height // 8 * 2}"
+    return (f"[{source}]format=gbrp,{colours},format=gbrp,split[{source}k][{source}g];"
+            f"[{source}g]curves=all='0/0 0.62/0 1/1',scale={small}:flags=bilinear,gblur=sigma={width / 90:.1f},scale={width}:{height}:flags=bilinear[{source}h];"
+            f"[{source}k][{source}h]blend=all_mode=screen:all_opacity={glow},format=yuv420p,vignette={vignette},noise=c0s={grain}:c0f=t+u[{target}]")
+
+
 def binary(name):
     try:
         from shared.utils.video_decode import resolve_media_binary
@@ -111,7 +131,7 @@ def replace_sound(source, target, seconds, place, place_volume, own_sound, own_v
     return Path(target)
 
 
-def finish_video(source, target, size, seconds, voice=None, place_volume=0.6, own_sound=None, own_volume=0.6, sharpen=0.0, skip_frames=0, stretch=False, place=None, natural=False) -> Path:
+def finish_video(source, target, size, seconds, voice=None, place_volume=0.6, own_sound=None, own_volume=0.6, sharpen=0.0, skip_frames=0, stretch=False, place=None, natural=False, look="Natural") -> Path:
     """One finished file at the exact size and length.
 
     place_volume: level of the generated sound (0 removes it). It dips while the voice speaks, and so does own_sound, which repeats to fill
@@ -126,7 +146,8 @@ def finish_video(source, target, size, seconds, voice=None, place_volume=0.6, ow
     sharp = ",gblur=sigma=1.1,eq=saturation=0.8:contrast=0.95:brightness=0.01" if natural else ""
     sharp += f",unsharp=5:5:{sharpen}:5:5:0" if sharpen else ""
     sharp += ",noise=c0s=4:c0f=t+u" if natural else ""
-    inputs, graph = ["-i", source], [f"[0:v]trim=start_frame={skip_frames},setpts=PTS-STARTPTS,{fill}{sharp},setsar=1,format=yuv420p[v]"]
+    inputs, graph = ["-i", source], [f"[0:v]trim=start_frame={skip_frames},setpts=PTS-STARTPTS,{fill}{sharp},setsar=1,format=yuv420p[{'plain' if LOOKS[look][0] else 'v'}]"]
+    graph += [grade(look, width, height, "plain", "v")] if LOOKS[look][0] else []
     mix(inputs, graph, seconds, "0:a" if info["audio"] else None, start, place, place_volume, own_sound, own_volume, voice)
     ffmpeg(*inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{seconds:.3f}", "-r", FPS, *ENCODE, *SOUND, target)
     return Path(target)
