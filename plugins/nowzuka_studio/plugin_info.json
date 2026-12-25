@@ -1,0 +1,14 @@
+{
+  "name": "Nowzuka Studio",
+  "author": "Joseph Thomas",
+  "version": "1.0.0",
+  "description": "Turn one idea into a 5, 10 or 15 second vertical video with sound. Varies style, camera, light and story, and avoids directions it used recently.",
+  "type": ["app"],
+  "date": "2026-12-25",
+  "wan2gp_version": "",
+  "info_card": {
+    "tagline": "One Idea, One Original Video",
+    "description": "Type an idea, choose how original it should be and get a finished vertical clip made with MiniMax H3.",
+    "details": "Reels and Shorts · Up to 15 Seconds · No Repeated Looks"
+  }
+}
