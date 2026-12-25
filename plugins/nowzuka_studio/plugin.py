@@ -23,6 +23,7 @@ class Stopped(Exception):
 class NowzukaStudioPlugin(WAN2GPPlugin):
     def setup_ui(self):
         self.request_global("server_config")
+        self.request_component("state")  # the API session finds the browser session through it, and it must be asked for before the page is built
         self.add_tab(tab_id="NowzukaStudio", label="Nowzuka Studio", component_constructor=self.create_ui)
 
     def folder(self) -> Path:
