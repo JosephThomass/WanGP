@@ -82,16 +82,19 @@ def gain(path, target) -> str:
     return f"volume={max(-30.0, min(30.0, target - loudness)):.2f}dB" if loudness > -60 else "volume=1"
 
 
-# A narrator is close and clean. A person in the picture is a few steps away outdoors: less bass and air, faint reflections from the surroundings.
+# A narrator is close and clean. A person in the picture keeps their full voice, with a faint, soft trace of the place around it. Distinct echoes or cut bass sound hollow.
 STUDIO = "highpass=f=75,equalizer=f=3200:t=q:w=1:g=1.5,acompressor=threshold=0.12:ratio=2:attack=15:release=160"
-IN_SCENE = ("highpass=f=150,equalizer=f=250:t=q:w=1:g=-4,equalizer=f=2200:t=q:w=1.2:g=1.5,lowpass=f=8500,acompressor=threshold=0.16:ratio=1.6:attack=25:release=220,"
-            "aecho=0.95:0.85:17|38|71:0.16|0.09|0.05")
+# many tiny reflections at uneven distances blend into the place, about 20 dB under the voice
+REFLECTIONS = {11: .035, 17: .033, 23: .03, 31: .032, 37: .027, 47: .03, 59: .025, 67: .027, 79: .023, 89: .024, 103: .02, 113: .021, 131: .017, 149: .015}
+IN_SCENE = ("highpass=f=65,equalizer=f=3000:t=q:w=0.8:g=-1.5,lowpass=f=11000,acompressor=threshold=0.2:ratio=1.5:attack=30:release=250,"
+            f"aecho=1:1:{'|'.join(map(str, REFLECTIONS))}:{'|'.join(map(str, REFLECTIONS.values()))}")
 
 
 def fit_voice(source, target, speed, lead, seconds, tone=STUDIO) -> Path:
     """Speed the voice up slightly if needed, set an even level, add the lead-in and pad with silence to the given length."""
     toned = Path(target).with_name(f"{Path(target).stem}_toned.wav")
-    ffmpeg("-i", source, "-af", f"aresample=48000,{gain(source, -18)},atempo={speed:.4f},{tone}", "-ac", "2", "-c:a", "pcm_s16le", toned)
+    pace = f"atempo={speed:.4f}," if abs(speed - 1) > 0.02 else ""  # a stretch nobody would notice is not worth its artefacts
+    ffmpeg("-i", source, "-af", f"aresample=48000,{gain(source, -18)},{pace}{tone}", "-ac", "2", "-c:a", "pcm_s16le", toned)
     filters = f"{gain(toned, -14)},alimiter=limit=0.84:level=0,adelay={int(lead * 1000)}:all=1,asetpts=N/SR/TB,apad"
     ffmpeg("-i", toned, "-af", filters, "-t", f"{seconds:.3f}", "-ac", "2", "-c:a", "pcm_s16le", target)
     return Path(target)
@@ -117,7 +120,7 @@ def mix(inputs, graph, seconds, generated, start, place, place_volume, own_sound
         graph.append("[place][own]amix=inputs=2:normalize=0:duration=longest[bed]")
         bed = "[bed]"
     if voice and bed:
-        graph.append(f"[voice]asplit[key][say];{bed}[key]sidechaincompress=threshold=0.05:ratio=2:attack=80:release=900[low];"
+        graph.append(f"[voice]asplit[key][say];{bed}[key]sidechaincompress=threshold=0.09:ratio=1.5:attack=200:release=1400[low];"
                      "[low][say]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.9:level=0,apad[a]")
     else:
         graph.append(f"{'[voice]' if voice else bed or 'anullsrc=r=48000:cl=stereo,'}alimiter=limit=0.9:level=0,apad[a]")

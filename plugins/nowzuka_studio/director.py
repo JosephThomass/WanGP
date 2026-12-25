@@ -184,7 +184,8 @@ def frame_count(parts) -> int:
     return 107 + 17 * -(-(frames - 107) // 17)
 
 
-def voice_settings(text, voice, language) -> dict:
+def voice_settings(text, voice, language, seconds=0) -> dict:
+    """seconds: the length the words should take. The voice then speaks slower or faster by itself, which sounds natural where stretching a recording does not."""
     text = re.sub(r"(?i)speaker\s*\d+\s*:", " ", clean(text)).strip()
     if not text:
         raise ValueError("Write what the voice should say, or choose No voice.")
@@ -192,7 +193,18 @@ def voice_settings(text, voice, language) -> dict:
         raise ValueError("Unknown voice or language.")
     mode, accent = LANGUAGES[language]
     return {"model_type": "omnivoice", "prompt": text, "alt_prompt": VOICES[voice] + accent, "model_mode": mode, "audio_prompt_type": "",
-            "multi_prompts_gen_type": "FG", "num_inference_steps": 32, "duration_seconds": 0, "seed": VOICE_SEED, "prompt_enhancer": ""}
+            "multi_prompts_gen_type": "FG", "num_inference_steps": 48, "duration_seconds": round(seconds, 2), "seed": VOICE_SEED, "prompt_enhancer": "",
+            "custom_settings": {"adjust_speed_to_max_duration": "Yes" if seconds else "No"}}
+
+
+def calm_length(voice_seconds, seconds, on_camera=False) -> float:
+    """How long the words should take in a video of this length, or 0 when the first recording is already right. The voice model hurries, so spare time goes to a calmer pace."""
+    lead = SPEAKER_LEAD if on_camera else VOICE_LEAD
+    room = seconds - lead - 0.35
+    target = min(room, voice_seconds * (1.4 if on_camera else 1.2))
+    if voice_seconds > room * MAX_SPEEDUP or abs(target - voice_seconds) < 0.15:
+        return 0
+    return target
 
 
 def silent_seconds(voice_seconds, seconds, speed) -> float:

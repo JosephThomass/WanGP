@@ -113,11 +113,19 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
     def create_make(self):
         generate, guarded, stop = self.generate, self.guarded, self.stop
 
-        def test_voice(words, voice, language, seconds, progress=WangpProgress()):
+        def speak(words, voice, language, length, on_camera, progress, start, end):
+            """The words at a calm pace that suits the length of the video."""
+            middle = (start + end) / 2
+            path = generate(director.voice_settings(words, voice, language), progress, "Voice", start, middle)
+            calm = director.calm_length(finish.probe(path)["seconds"], length, on_camera)
+            return generate(director.voice_settings(words, voice, language, calm), progress, "Voice, natural pace", middle, end) if calm else path
+
+        def test_voice(words, voice, language, mode, source, seconds, speaker, progress=WangpProgress()):
             def work():
-                path = generate(director.voice_settings(words, voice, language), progress, "Voice", 0.0, 1.0)
+                length = director.check_seconds(round(finish.probe(source)["seconds"]) if mode == SOUND and source else seconds)
+                path = speak(words, voice, language, length, speaker == director.ON_CAMERA, progress, 0.0, 1.0)
                 try:
-                    director.voice_speed(finish.probe(path)["seconds"], seconds)
+                    director.voice_speed(finish.probe(path)["seconds"], length)
                 except ValueError as error:
                     gr.Warning(str(error))
                 return path
@@ -132,8 +140,8 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                 tracks.append((task["kind"], task["seconds"], generate(task["settings"], progress, label, start + step * index, start + step * (index + 1))))
             return finish.sound_bed(tracks, folder / "bed.wav", length) if tracks else None
 
-        def record(words, voice, language, own_voice, progress, end):
-            return own_voice or generate(director.voice_settings(words, voice, language), progress, "Voice", 0.0, end)
+        def record(words, voice, language, own_voice, length, on_camera, progress, end):
+            return own_voice or speak(words, voice, language, length, on_camera, progress, 0.0, end)
 
         def pace(recording, length, on_camera):
             """The speed of the voice and the quiet before it."""
@@ -168,7 +176,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             fitted, start = None, 0.0
             if speaker != director.NO_VOICE:
                 start = 0.4
-                recording = record(words, voice, language, own_voice, progress, start)
+                recording = record(words, voice, language, own_voice, length, speaker == director.ON_CAMERA, progress, start)
                 speed, lead = pace(recording, length, speaker == director.ON_CAMERA)
                 fitted = finish.fit_voice(recording, folder / "voice.wav", speed, lead, info["seconds"])
                 if speaker == director.ON_CAMERA:
@@ -221,7 +229,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                         script, direction = director.write_script(MEMORY, director.with_person(idea, person), length, speaker, sounds or [], music, extend)
                     if spoken:
                         start = 0.05
-                        recording = record(words, voice, language, own_voice, progress, start)
+                        recording = record(words, voice, language, own_voice, length, on_camera, progress, start)
                         speed, lead = pace(recording, length, on_camera)
                         full = director.frame_count(director.part_count(length)) / director.FPS + 1
                         fitted = finish.fit_voice(recording, folder / "voice.wav", speed, lead, full)
@@ -421,7 +429,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
         for button, kind in ((sound_button, SOUND), (extend_button, EXTEND)):
             button.click(lambda path, last, kind=kind: reuse(kind, path, last), inputs=[video, made], outputs=[mode, source, idea], show_progress="hidden").success(
                 show_mode, inputs=[mode], outputs=mode_outputs, show_progress="hidden")
-        WangpProgress.bind(voice_button.click, test_voice, inputs=[words, voice, language, seconds], outputs=[voice_audio], component=status)
+        WangpProgress.bind(voice_button.click, test_voice, inputs=[words, voice, language, mode, source, seconds, speaker], outputs=[voice_audio], component=status)
         make_button.click(check, inputs=[mode, model, idea, source, seconds, speaker, words, own_voice], outputs=[go, ask, ask_story, ask_voice, skip_button], show_progress="hidden")
         answer_button.click(answer, inputs=[idea, words, who, where, action, say, speaker], outputs=[idea, words, go, ask, who, where, action, say], show_progress="hidden")
         skip_button.click(lambda: (time.time(), gr.update(visible=False)), outputs=[go, ask], show_progress="hidden")
