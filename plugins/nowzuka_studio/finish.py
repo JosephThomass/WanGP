@@ -1,12 +1,17 @@
-"""FFmpeg steps: fit the voice, then make an exact-length Instagram file."""
+"""FFmpeg steps: fit the voice, make exact-length Instagram files, prepare and join extensions."""
 from __future__ import annotations
 
 import json
 import subprocess
 from pathlib import Path
 
+FPS = 24
+ENCODE = ["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+SOUND = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
+STEREO = "aresample=48000,aformat=channel_layouts=stereo"
 
-def _binary(name):
+
+def binary(name):
     try:
         from shared.utils.video_decode import resolve_media_binary
         return resolve_media_binary(name) or name
@@ -14,9 +19,9 @@ def _binary(name):
         return name
 
 
-def _run(command) -> str:
+def run(command, cwd=None) -> str:
     try:
-        done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        done = subprocess.run([str(part) for part in command], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=cwd)
     except OSError as error:
         raise RuntimeError(f"Could not start {Path(command[0]).name}: {error}") from None
     if done.returncode:
@@ -24,39 +29,104 @@ def _run(command) -> str:
     return done.stdout
 
 
+def ffmpeg(*arguments, cwd=None) -> None:
+    run([binary("ffmpeg"), "-y", "-v", "error", *arguments], cwd)
+
+
 def probe(path) -> dict:
-    data = json.loads(_run([_binary("ffprobe"), "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", str(path)]))
-    return {"seconds": float(data["format"]["duration"]), "audio": any(stream["codec_type"] == "audio" for stream in data["streams"])}
+    data = json.loads(run([binary("ffprobe"), "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height,avg_frame_rate,r_frame_rate:stream_side_data=rotation",
+                           "-of", "json", path]))
+    streams = data.get("streams", [])
+    video = next((stream for stream in streams if stream["codec_type"] == "video"), {})
+    rotation = next((int(side["rotation"]) for side in video.get("side_data_list", []) if "rotation" in side), 0)
+    width, height = video.get("width", 0), video.get("height", 0)
+    if rotation % 180:
+        width, height = height, width
+    steady = video.get("avg_frame_rate") == video.get("r_frame_rate") == f"{FPS}/1" and not rotation
+    return {"seconds": float(data.get("format", {}).get("duration") or 0), "width": width, "height": height, "steady": steady,
+            "audio": any(stream["codec_type"] == "audio" for stream in streams)}
+
+
+def count_frames(path) -> int:
+    return int(run([binary("ffprobe"), "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", path]).strip().strip(","))
 
 
 def fit_voice(source, target, speed, lead, seconds) -> Path:
     """Speed the voice up slightly if needed, set an even level, add the lead-in and pad with silence to the given length."""
     filters = f"atempo={speed:.4f},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,adelay={int(lead * 1000)}:all=1,asetpts=N/SR/TB,apad"
-    _run([_binary("ffmpeg"), "-y", "-v", "error", "-i", str(source), "-af", filters, "-t", f"{seconds:.3f}", "-ac", "2", "-c:a", "pcm_s16le", str(target)])
+    ffmpeg("-i", source, "-af", filters, "-t", f"{seconds:.3f}", "-ac", "2", "-c:a", "pcm_s16le", target)
     return Path(target)
 
 
-def finish_video(source, target, size, seconds, voice=None, mix=True) -> Path:
-    """Fill the frame at the finished size and cut to length. mix keeps the location sound, lowered while the voice speaks."""
+def finish_video(source, target, size, seconds, voice=None, place_volume=0.6, own_sound=None, own_volume=0.6, sharpen=0.0, skip_frames=0, stretch=False) -> Path:
+    """One finished file at the exact size and length.
+
+    place_volume: level of the generated sound (0 removes it). It dips while the voice speaks, and so does own_sound, which repeats to fill
+    the video. skip_frames: leave out the start that repeats the source of an extension. stretch: undo the small stretch of working_tail."""
     width, height = size
-    info = probe(source)
-    if info["seconds"] < seconds - 0.1:
+    info, start = probe(source), skip_frames / FPS
+    if info["seconds"] < start + seconds - 0.1:
         raise RuntimeError(f"The generated video is only {info['seconds']:.1f} seconds long.")
-    command = [_binary("ffmpeg"), "-y", "-v", "error", "-i", str(source)]
-    graph = [f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},setsar=1,format=yuv420p[v]"]
+    fill = f"scale={width}:{height}:flags=lanczos" if stretch else f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}"
+    sharp = f",unsharp=5:5:{sharpen}:5:5:0" if sharpen else ""
+    inputs = ["-i", source]
+    graph, beds = [f"[0:v]trim=start_frame={skip_frames},setpts=PTS-STARTPTS,{fill}{sharp},setsar=1,format=yuv420p[v]"], []
+    if info["audio"] and place_volume > 0:
+        graph.append(f"[0:a]atrim=start={start:.5f},asetpts=PTS-STARTPTS,{STEREO},volume={place_volume:.3f}[place]")
+        beds.append("[place]")
+    if own_sound and own_volume > 0:
+        inputs += ["-stream_loop", "-1", "-i", own_sound]
+        graph.append(f"[1:a]{STEREO},atrim=0:{seconds:.3f},loudnorm=I=-18:TP=-1.5:LRA=11,{STEREO},volume={own_volume:.3f},afade=t=out:st={max(0, seconds - 1):.3f}:d=1[own]")
+        beds.append("[own]")
     if voice:
-        command += ["-i", str(voice)]
-    if voice and mix and info["audio"]:
-        graph.append("[1:a]asplit[key][say];[0:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.6[place];"
-                     "[place][key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[low];"
+        graph.append(f"[{inputs.count('-i')}:a]{STEREO}[voice]")
+        inputs += ["-i", voice]
+    bed = beds[0] if beds else ""
+    if len(beds) == 2:
+        graph.append("[place][own]amix=inputs=2:normalize=0:duration=longest[bed]")
+        bed = "[bed]"
+    if voice and bed:
+        graph.append(f"[voice]asplit[key][say];{bed}[key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[low];"
                      "[low][say]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.9:level=0[a]")
-    elif voice:
-        graph.append("[1:a]alimiter=limit=0.9:level=0[a]")
-    elif info["audio"]:
-        graph.append("[0:a]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[a]")
-    command += ["-filter_complex", ";".join(graph), "-map", "[v]"]
-    if voice or info["audio"]:
-        command += ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
-    command += ["-t", f"{seconds:.3f}", "-c:v", "libx264", "-preset", "slow", "-crf", "16", "-movflags", "+faststart", str(target)]
-    _run(command)
+    else:
+        graph.append(f"{'[voice]' if voice else bed or 'anullsrc=r=48000:cl=stereo,'}alimiter=limit=0.9:level=0[a]")
+    ffmpeg(*inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{seconds:.3f}", "-r", FPS, *ENCODE, *SOUND, target)
+    return Path(target)
+
+
+def steady_copy(source, target) -> Path:
+    """The same video at a constant 24 frames a second, upright and with even dimensions, so that frame numbers are exact."""
+    ffmpeg("-i", source, "-map", "0:v:0", "-map", "0:a:0?", "-vf", f"fps={FPS},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1", *ENCODE, *SOUND, target)
+    return Path(target)
+
+
+def framed_copy(source, target, size) -> Path:
+    width, height = size
+    ffmpeg("-i", source, "-map", "0:v:0", "-map", "0:a:0?", "-vf",
+           f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height},setsar=1", *ENCODE, *SOUND, target)
+    return Path(target)
+
+
+def working_tail(source, target, working_size, frames) -> Path:
+    """The last frames at H3's working size, without sound: a voice in it would make H3 invent more speech."""
+    width, height = working_size.split("x")
+    first = count_frames(source) - frames
+    if first < 0:
+        raise ValueError(f"The video to extend must last at least {frames / FPS:.0f} seconds.")
+    ffmpeg("-i", source, "-an", "-vf", f"trim=start_frame={first},setpts=PTS-STARTPTS,scale={width}:{height}:flags=lanczos,setsar=1", "-r", FPS,
+           "-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv420p", target)
+    return Path(target)
+
+
+def join(first, second, target) -> Path:
+    """Two finished files of the same size, one after the other, with tiny sound fades that hide a click at the join."""
+    info = [probe(first), probe(second)]
+    graph = []
+    for index, (path, part) in enumerate(zip((first, second), info)):
+        length = count_frames(path) / FPS
+        fade = f"afade=t=out:st={length - 0.04:.4f}:d=0.04" if index == 0 else "afade=t=in:d=0.04"
+        sound = f"[{index}:a]{STEREO},apad,atrim=0:{length:.5f},{fade}" if part["audio"] else f"anullsrc=r=48000:cl=stereo,atrim=0:{length:.5f}"
+        graph += [f"[{index}:v]setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v{index}]", f"{sound},asetpts=PTS-STARTPTS[a{index}]"]
+    graph.append("[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]")
+    ffmpeg("-i", first, "-i", second, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-r", FPS, *ENCODE, *SOUND, target)
     return Path(target)

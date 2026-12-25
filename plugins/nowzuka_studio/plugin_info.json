@@ -1,8 +1,8 @@
 {
   "name": "Nowzuka Studio",
   "author": "Joseph Thomas",
-  "version": "2.0.0",
-  "description": "Make realistic 1080p Instagram videos with a voice, 5 to 60 seconds long, from a short idea.",
+  "version": "3.0.0",
+  "description": "Make, extend, edit and repair realistic Instagram videos with a voice and sound.",
   "type": [
     "app"
   ],
@@ -11,6 +11,6 @@
   "info_card": {
     "tagline": "Instagram Videos With a Voice",
     "description": "Write what the video shows and what the voice says, choose the exact length and Instagram format, and get a finished 1080p file.",
-    "details": "Reels, Posts and Stories · 5 to 60 Seconds · Narrator or Lip Sync"
+    "details": "Make and Extend · Frame Editing · Fix a Part With AI"
   }
 }

@@ -10,50 +10,64 @@ from pathlib import Path
 
 FPS = 24
 MIN_SECONDS, MAX_SECONDS = 5, 60
-# Name: (finished size, working size, larger working size). Working sizes are multiples of 32 and are doubled while decoding.
+# Name: (1080p size, working size, larger working size). Working sizes are multiples of 32.
 FORMATS = {
     "Reel or Story 9:16": ((1080, 1920), "480x832", "736x1280"),
-    "Feed post 4:5": ((1080, 1350), "640x800", "896x1120"),
-    "Square post 1:1": ((1080, 1080), "640x640", "896x896"),
-    "Wide 16:9": ((1920, 1080), "832x480", "1280x736"),
+    "Post 4:5": ((1080, 1350), "640x800", "896x1120"),
+    "Square 1:1": ((1080, 1080), "640x640", "896x896"),
 }
-DRAFT, HIGH, ULTRA = "Draft: check the idea", "High clarity", "Ultra clarity (much slower)"
-QUALITIES = [DRAFT, HIGH, ULTRA]
+P720, P1080, ULTRA = "720p: faster", "1080p", "1080p Ultra: slowest"
+CLARITY = [P720, P1080, ULTRA]
+DETAIL = {"Fast": 4, "Balanced": 6, "Best": 8}
+SHARPEN = {"Off": 0.0, "Light": 0.4, "Strong": 0.9}
+MATCH = "Match the scene"
+SOUNDS = {
+    MATCH: "realistic location sound that matches each visible action and the place", "Rain": "steady natural rain", "Thunder": "distant rolling thunder",
+    "Wind": "soft wind", "Sea waves": "sea waves on a shore", "Birds": "birds calling", "Street traffic": "street traffic with a few horns",
+    "Market crowd": "a busy market crowd with no clear words", "Cafe": "cafe cups and low background chatter with no clear words",
+    "Cooking": "sizzling and kitchen sounds", "Footsteps": "clear footsteps", "Temple bells": "temple bells", "Applause": "applause",
+}
+MUSIC = {
+    "No music": "N/A", "Soft piano": "a slow, soft solo piano", "Upbeat": "an upbeat modern instrumental with crisp percussion",
+    "Cinematic": "restrained cinematic strings that slowly rise", "Indian flute and tabla": "a gentle bansuri flute with light tabla",
+}
 NARRATOR, ON_CAMERA, NO_VOICE = "Narrator", "Person on camera speaks", "No voice"
 SPEAKERS = [NARRATOR, ON_CAMERA, NO_VOICE]
 VOICES = {
     "Woman, warm": "female, young adult, moderate pitch", "Woman, deep": "female, middle-aged, low pitch",
     "Man, friendly": "male, young adult, moderate pitch", "Man, deep": "male, middle-aged, low pitch",
 }
-LANGUAGES = {"English (Indian accent)": ("english", ", indian accent"), "English (American accent)": ("english", ", american accent"),
-             "English (British accent)": ("english", ", british accent"), "Hindi": ("hindi", ""), "Malayalam": ("auto", "")}
+LANGUAGES = {"English": ("english", ", indian accent"), "Hindi": ("hindi", ""), "Malayalam": ("auto", "")}
 VOICE_SEED = 4242  # a fixed seed keeps the page's voice as steady as the model allows
 VOICE_LEAD = 0.3  # seconds of quiet before the first word
 MAX_SPEEDUP = 1.15
 LINKED_WINDOW = 141  # 5 s of new frames plus the 18-frame overlap, on the H3 frame grid
-LOOKS = ["Everyday", "Documentary", "Cinematic"]
+TAIL_FRAMES = 48  # the end of a video that is shown to H3 when it is extended
+MAX_EXTENSION = 30
+MAX_FIX_FRAMES = 120
+FIX_STRENGTH = {"A little": 0.5, "Medium": 0.75, "Completely": 1.0}
 HISTORY_LIMIT = 60
 
 # Every look is live-action. Nothing here asks for animation, fantasy or impossible events.
 REAL = ("Live-action footage of a real place, filmed with a real camera. Natural skin with pores and small imperfections, real fabric and "
         "worn materials, correct weight and physics, natural motion blur, true-to-life colour.")
-STYLES = {
-    "Everyday": [
-        "phone video shot by someone who is there, natural exposure", "handheld mirrorless footage at 35mm, relaxed and unposed",
-        "a simple eye-level shot at 28mm with everything in natural focus", "a candid 50mm shot from a few steps away",
-        "travel-vlog footage with small natural hand movement",
-    ],
-    "Documentary": [
-        "observational documentary footage at 35mm", "a long-lens 135mm shot that watches from a distance",
-        "close documentary detail at 85mm, focused on hands and tools", "a steady wide establishing shot at 24mm with real activity around the subject",
-        "news-feature footage with available light only",
-    ],
-    "Cinematic": [
-        "cinema-camera footage at 50mm with shallow depth of field", "85mm portrait framing with a softly blurred background",
-        "anamorphic-style framing at 40mm with gentle film grain", "macro detail at 100mm with a very thin plane of focus",
-        "a slow-motion shot at 50mm that shows texture and movement clearly",
-    ],
-}
+STYLES = [
+    "phone video shot by someone who is there, natural exposure",
+    "handheld mirrorless footage at 35mm, relaxed and unposed",
+    "a simple eye-level shot at 28mm with everything in natural focus",
+    "a candid 50mm shot from a few steps away",
+    "travel-vlog footage with small natural hand movement",
+    "observational documentary footage at 35mm",
+    "a long-lens 135mm shot that watches from a distance",
+    "close documentary detail at 85mm, focused on hands and tools",
+    "a steady wide establishing shot at 24mm with real activity around the subject",
+    "news-feature footage with available light only",
+    "cinema-camera footage at 50mm with shallow depth of field",
+    "85mm portrait framing with a softly blurred background",
+    "anamorphic-style framing at 40mm with gentle film grain",
+    "macro detail at 100mm with a very thin plane of focus",
+    "a slow-motion shot at 50mm that shows texture and movement clearly",
+]
 CAMERAS = [
     "a slow, steady push-in", "a smooth sideways tracking move", "a gentle quarter-circle around the subject", "a low angle that rises to eye level",
     "a handheld follow from just behind", "a slow pull-back that reveals the place", "a locked-off tripod shot with movement inside the frame",
@@ -93,7 +107,7 @@ def _sentence(text: str) -> str:
 
 
 class Memory:
-    """Recent directions and the saved series look, in one small JSON file."""
+    """Recent directions, in one small JSON file."""
 
     def __init__(self, path):
         self.path = Path(path)
@@ -105,7 +119,7 @@ class Memory:
             data = {}
         data = data if isinstance(data, dict) else {}
         history = data.get("history")
-        return {"history": [str(item) for item in history] if isinstance(history, list) else [], "look": str(data.get("look") or "")}
+        return {"history": [str(item) for item in history] if isinstance(history, list) else []}
 
     def save(self, **changes) -> None:
         with _lock:
@@ -126,10 +140,8 @@ def _pick(options, history, rng):
     return rng.choice(fresh)
 
 
-def choose_direction(realism, history, rng) -> dict:
-    if realism not in LOOKS:
-        raise ValueError("Choose Everyday, Documentary or Cinematic.")
-    pools = {"style": STYLES[realism], "camera": CAMERAS, "light": LIGHTS, "hook": HOOKS, "turn": TURNS, "ending": ENDINGS}
+def choose_direction(history, rng) -> dict:
+    pools = {"style": STYLES, "camera": CAMERAS, "light": LIGHTS, "hook": HOOKS, "turn": TURNS, "ending": ENDINGS}
     return {name: _pick(pool, history, rng) for name, pool in pools.items()}
 
 
@@ -176,75 +188,122 @@ def split_scenes(idea) -> list[str]:
     return [scene for scene in map(clean, re.split(r"[\r\n]+", str(idea or ""))) if scene]
 
 
-def build_prompt(idea, direction, seconds, speaker=NARRATOR, look="", rng=random) -> str:
-    """One H3 prompt per 5-second part. Each line of the idea is a scene, and the scenes share the length evenly."""
-    scenes, parts, look = split_scenes(idea), part_count(seconds), clean(look)
+def sound_lines(speaker, sounds, music) -> str:
+    if speaker == ON_CAMERA:  # H3 follows the recorded voice, which becomes the soundtrack
+        return "overall_soundscape: One clear speaking voice, close and clean.\nnon_diegetic_music: N/A"
+    if music not in MUSIC or any(sound not in SOUNDS for sound in sounds):
+        raise ValueError("Unknown sound.")
+    chosen = "; ".join(SOUNDS[sound] for sound in sounds)
+    return f"overall_soundscape: {_sentence(chosen.capitalize()) + ' No voices, no narration.' if chosen else 'N/A'}\nnon_diegetic_music: {MUSIC[music]}"
+
+
+def build_prompt(idea, direction, seconds, speaker=NARRATOR, sounds=(MATCH,), music="No music", extend=False, rng=random) -> str:
+    """One H3 prompt per 5-second part. Each line of the idea is a scene, and the scenes share the length evenly.
+    extend: the first part continues the end of an existing video instead of opening a new one."""
+    scenes, parts = split_scenes(idea), part_count(seconds)
     if not scenes:
-        raise ValueError("Write your idea first.")
+        raise ValueError("Write what happens next." if extend else "Write what the video shows.")
     if len(scenes) > parts:
         raise ValueError(f"{len(scenes)} scenes need at least {len(scenes) * 5} seconds. Use fewer lines or a longer video.")
     if speaker not in SPEAKERS:
         raise ValueError("Unknown voice choice.")
-    on_camera = speaker == ON_CAMERA
-    style = f"{REAL} Shot as {direction['style']}. Lighting: {direction['light']}." + (f" Series look: {_sentence(look)}" if look else "")
-    if on_camera:
-        voice = " The main person faces the camera and is visibly speaking with natural lip movements synchronized, relaxed expression and small natural gestures."
-        sound = "overall_soundscape: One clear speaking voice, close and clean."
-    else:
-        voice = " Nobody speaks. Lips stay closed or in natural silent movement."
-        sound = "overall_soundscape: Realistic location sound that matches each visible action and the place. No voices, no narration."
+    on_camera, sound = speaker == ON_CAMERA, sound_lines(speaker, sounds, music)
+    # An extension keeps the look it finds in the source, so it gets no lens or light of its own.
+    style = REAL if extend else f"{REAL} Shot as {direction['style']}. Lighting: {direction['light']}."
+    voice = (" The main person faces the camera and is visibly speaking with natural lip movements synchronized, relaxed expression and small natural gestures."
+             if on_camera else " Nobody speaks. Lips stay closed or in natural silent movement.")
     anchor = "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n"
-    cameras, blocks, previous, run = [direction["camera"]], [], None, 0
+    camera, blocks, previous, run = direction["camera"], [], None, 0
     for index in range(parts):
         scene_index = index * len(scenes) // parts
         # A hard cut every 15 seconds stops small errors building up through the joins. A person speaking stays in one take.
         cut = index > 0 and (scene_index != previous or run == 3 and not on_camera)
-        if index == 0 or cut:
-            run = 0
-            if cut:
-                cameras.append(rng.choice([camera for camera in CAMERAS if camera != cameras[-1]]))
-        scene, camera = _sentence(scenes[scene_index]), cameras[-1]
-        if index == 0:
+        if cut:
+            run, camera = 0, rng.choice([other for other in CAMERAS if other != camera])
+        scene = _sentence(scenes[scene_index])
+        if index == 0 and not extend:
             command, text = "[/duration=5s]", f"[Shot 1] {style} {scene} Opening: {direction['hook']}. Camera: {camera}."
         elif cut:
             command, text = "[/duration=5s,/new_shot]", f"[Shot 1] {style} {scene} Keep the same main subject, face and clothes as described. Camera: {camera}."
         else:
             command = "[/duration=5s,/overlap=18]" + anchor
-            text = f"[Shot 1] Continue directly from <Picture 1>. Keep the same subject, face, clothes, colours and place. {style} The scene is: {scene}"
+            text = f"[Shot 1] Continue directly from <Picture 1>. Keep the same subject, face, clothes, colours, light and place. {style} The scene is: {scene}"
         if index == parts - 1:
             text += f" The scene ends on {direction['ending']}."
-        elif index > 0 or parts == 1:
+        elif index > 0:
             text += f" Then {TURNS[(TURNS.index(direction['turn']) + index - 1) % len(TURNS)]}."
-        blocks.append("\n".join((f"{command}integrated_multimodal_description: {text}{voice}", sound, "non_diegetic_music: N/A")))
+        blocks.append(f"{command}integrated_multimodal_description: {text}{voice}\n{sound}")
         previous, run = scene_index, run + 1
     return "\n\n".join(blocks)
 
 
-def write_script(memory: Memory, idea, realism, seconds, speaker, look, rng=None) -> str:
+def write_script(memory: Memory, idea, seconds, speaker, sounds, music, extend=False, rng=None) -> str:
     """A prompt with a fresh direction, remembered so that later videos avoid it."""
     rng = rng or random.SystemRandom()
     with _lock:
         history = memory.load()["history"]
-        direction = choose_direction(realism, history, rng)
-        script = build_prompt(idea, direction, seconds, speaker, look, rng)
-        memory.save(history=history + list(direction.values()), look=clean(look))
+        direction = choose_direction(history, rng)
+        script = build_prompt(idea, direction, seconds, speaker, sounds, music, extend, rng)
+        memory.save(history=history + list(direction.values()))
     return script
 
 
-def video_settings(script, seconds, shape, quality, voice_path=None) -> dict:
-    """voice_path is given only for a person speaking on camera: H3 then draws the lips to that recording."""
-    script, parts = str(script or "").strip(), part_count(seconds)
-    if shape not in FORMATS or quality not in QUALITIES:
+def finished_size(shape, clarity) -> tuple[int, int]:
+    if shape not in FORMATS or clarity not in CLARITY:
         raise ValueError("Unknown choice.")
-    found = len(re.findall(r"integrated_multimodal_description:", script))
-    if found != parts or len(re.split(r"\n\s*\n", script)) != parts:
-        raise ValueError(f"The script has {found} parts, but {seconds} seconds needs {parts}. Press Write script again.")
+    width, height = FORMATS[shape][0]
+    return (width * 2 // 3, height * 2 // 3) if clarity == P720 else (width, height)
+
+
+def nearest_format(width, height) -> str:
+    return min(FORMATS, key=lambda name: abs(width / height - FORMATS[name][0][0] / FORMATS[name][0][1]))
+
+
+def video_settings(script, seconds, shape, clarity, detail, voice_path=None, source=None) -> dict:
+    """voice_path: only for a person speaking on camera, H3 draws the lips to it. source: TAIL_FRAMES frames to continue from."""
+    parts = part_count(seconds)
+    if shape not in FORMATS or clarity not in CLARITY or detail not in DETAIL:
+        raise ValueError("Unknown choice.")
     settings = {
-        "model_type": "minimax_h3_fl2va_hyperflow", "prompt": script, "multi_prompts_gen_type": "PW", "resolution": FORMATS[shape][2 if quality == ULTRA else 1],
-        "video_length": frame_count(parts), "num_inference_steps": 6 if quality == DRAFT else 8, "guidance_scale": 1, "guidance_phases": 1, "image_mode": 0,
-        "seed": -1, "prompt_enhancer": "", "config": "text_encoder=distilled_4b", "spatial_upsampling": "" if quality == DRAFT else "h3_vae*2",
-        "sliding_window_size": LINKED_WINDOW if parts > 1 else 124, "sliding_window_overlap": 18 if parts > 1 else 1, "audio_prompt_type": "",
+        "model_type": "minimax_h3_fl2va_hyperflow", "prompt": script, "multi_prompts_gen_type": "PW", "resolution": FORMATS[shape][2 if clarity == ULTRA else 1],
+        "video_length": frame_count(parts), "num_inference_steps": DETAIL[detail], "guidance_scale": 1, "guidance_phases": 1, "image_mode": 0,
+        "seed": -1, "prompt_enhancer": "", "config": "text_encoder=distilled_4b", "spatial_upsampling": "" if clarity == P720 else "h3_vae*2",
+        "sliding_window_size": LINKED_WINDOW if parts > 1 or source else 124, "sliding_window_overlap": 18 if parts > 1 or source else 1, "audio_prompt_type": "",
     }
     if voice_path:
         settings.update(audio_prompt_type="AS", audio_guide=str(voice_path))
+    if source:
+        settings.update(image_prompt_type="V", video_source=str(source), video_length=frame_count(parts) + 17 * 3)
     return settings
+
+
+def fix_section(first, last, total) -> tuple[int, int]:
+    """Start and length of the section H3 sees to redraw frames first to last (0-based): the part with as much around it as fits."""
+    wanted = last - first + 1
+    if wanted > MAX_FIX_FRAMES:
+        raise ValueError(f"Fix at most {MAX_FIX_FRAMES // FPS} seconds at a time. Choose a shorter part.")
+    lengths = [length for length in (107, 124, 141) if length <= total]
+    if not lengths:
+        raise ValueError("The video must last at least 4.5 seconds to fix a part of it.")
+    length = next((length for length in lengths if length >= wanted + 24), lengths[-1])
+    if wanted > length:
+        raise ValueError("This part is too long for the length of the video. Choose a shorter part.")
+    return max(0, min(first - (length - wanted) // 2, total - length)), length
+
+
+def fix_settings(prompt, frames, shape, detail, change, guide, mask, sharp, lips) -> dict:
+    """Redraw the white area of mask in guide. lips: the guide's own sound drives the mouth."""
+    prompt = clean(prompt)
+    if not prompt:
+        raise ValueError("Write how this part should look.")
+    if change not in FIX_STRENGTH or detail not in DETAIL:
+        raise ValueError("Unknown choice.")
+    voice = " The person is visibly speaking with natural lip movements synchronized." if lips else ""
+    text = f"[Shot 1] {REAL} {_sentence(prompt)} Movement flows naturally from the frames before and into the frames after. Everything else stays the same.{voice}"
+    return {
+        "model_type": "minimax_h3_fl2va_hyperflow", "prompt": f"integrated_multimodal_description: {text}\noverall_soundscape: N/A\nnon_diegetic_music: N/A",
+        "multi_prompts_gen_type": "PW", "resolution": FORMATS[shape][1], "video_length": frames, "num_inference_steps": DETAIL[detail], "guidance_scale": 1,
+        "guidance_phases": 1, "image_mode": 0, "seed": -1, "prompt_enhancer": "", "config": "text_encoder=distilled_4b", "spatial_upsampling": "h3_vae*2" if sharp else "",
+        "sliding_window_size": max(124, frames), "sliding_window_overlap": 1, "video_prompt_type": "GVA", "video_guide": str(guide), "video_mask": str(mask),
+        "denoising_strength": FIX_STRENGTH[change], "masking_strength": 1.0, "mask_expand": 0, "audio_prompt_type": "KS" if lips else "",
+    }
