@@ -75,6 +75,8 @@ STYLES = [
     "a slow-motion shot at 50mm that shows texture and movement clearly",
 ]
 # Wan looks most real as plain phone and documentary footage: polished lighting, thin focus and big camera moves give it away.
+WAN_REAL = ("Ordinary live-action footage of a real place, recorded on a phone. Soft natural skin, plain fabric, gentle focus, natural motion blur, "
+            "muted true-to-life colour.")
 WAN_STYLES = STYLES[:6]
 CAMERAS = [
     "a slow, steady push-in", "a smooth sideways tracking move", "a gentle quarter-circle around the subject", "a low angle that rises to eye level",
@@ -346,7 +348,7 @@ def wan_prompts(idea, direction, seconds, rules="", rng=random) -> list[str]:
             camera = rng.choice([other for other in WAN_CAMERAS if other != camera])
         # One simple action: extra story beats make Wan invent objects. Without the second sentence it often shows only hands.
         prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} Filmed close, from the waist up, with the main person or subject large in the frame, in sharp focus and in view from start to finish. Calm, relaxed face with a natural expression. The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
-                       f"{_sentence(direction['style'].capitalize())} {REAL}" + (f" {_sentence(clean(rules))}" if clean(rules) else ""))
+                       f"{_sentence(direction['style'].capitalize())} {WAN_REAL}" + (f" {_sentence(clean(rules))}" if clean(rules) else ""))
     return prompts
 
 
@@ -366,8 +368,8 @@ def wan_settings(prompt, model, shape, clarity, detail) -> dict:
         raise ValueError("Unknown choice.")
     settings = {"prompt": prompt, "multi_prompts_gen_type": "FG", "resolution": FORMATS[shape][2 if clarity == ULTRA and model == WAN_LARGE else 1], "video_length": 81, "guidance_phases": 1, "image_mode": 0, "seed": -1,
                 "prompt_enhancer": "", "sample_solver": "unipc", "spatial_upsampling": ""}  # WanGP's Wan upscaling decoder is for pictures only, so 1080p is enlarged while finishing
-    if model == WAN_LARGE:  # with its accelerator: few steps and no guidance pass
-        return {**settings, "model_type": "t2v", "num_inference_steps": DETAIL[detail], "guidance_scale": 1, "flow_shift": 2, "activated_loras": [WAN_ACCELERATOR], "loras_multipliers": "1"}
+    if model == WAN_LARGE:  # its accelerator was trained for exactly 4 LCM steps without guidance. Other solvers or more steps carve lines into skin and cloth.
+        return {**settings, "model_type": "t2v", "num_inference_steps": 4, "sample_solver": "lcm", "guidance_scale": 1, "flow_shift": 5, "activated_loras": [WAN_ACCELERATOR], "loras_multipliers": "1"}
     return {**settings, "model_type": "t2v_1.3B", "num_inference_steps": {"Fast": 16, "Balanced": 24, "Best": 30}[detail], "guidance_scale": 5, "flow_shift": 5,
             "activated_loras": [], "loras_multipliers": "",
             "negative_prompt": "cartoon, animation, painting, plastic skin, extra fingers, deformed hands, distorted face, text, watermark, blurry, static image, cinematic lighting, dramatic lighting, "
