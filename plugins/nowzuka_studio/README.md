@@ -2,6 +2,8 @@
 
 A WanGP tab that makes, extends, edits and repairs realistic Instagram videos on a 6 GB graphics card and 24 GB of RAM.
 
+**Open it:** double-click `Nowzuka Studio.bat` in the WanGP folder. It starts WanGP when needed and opens the studio in a window of its own. In a browser the address is `http://localhost:7860/nowzuka/`.
+
 **Make**
 - *New video:* 5 to 60 seconds. One line of the idea is one scene. H3 HyperFlow 14B makes joined 5-second parts.
 - *Extend a video:* adds 5 to 30 seconds that continue from the last two seconds. The original is kept and the two are joined.
