@@ -341,7 +341,8 @@ def wan_prompts(idea, direction, seconds, rules="", rng=random) -> list[str]:
         if index:
             camera = rng.choice([other for other in CAMERAS if other != camera])
         moment = direction["ending"] if parts > 1 and index == parts - 1 else TURNS[(TURNS.index(direction["turn"]) + index) % len(TURNS)]
-        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} {_sentence(moment.capitalize())} The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
+        # Without this, the small model often shows only hands or objects
+        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} The main person or subject is clearly visible in the frame, with the face in view, from start to finish. {_sentence(moment.capitalize())} The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
                        f"{_sentence(direction['style'].capitalize())} {REAL}" + (f" {_sentence(clean(rules))}" if clean(rules) else ""))
     return prompts
 
