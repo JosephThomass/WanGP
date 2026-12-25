@@ -46,6 +46,7 @@ VOICES = {
 LANGUAGES = {"English": ("english", ", indian accent"), "Hindi": ("hindi", ""), "Malayalam": ("auto", "")}
 VOICE_SEED = 4242  # a fixed seed keeps the page's voice as steady as the model allows
 VOICE_LEAD = 0.3  # seconds of quiet before the first word
+LIP_DELAY = 0.06  # the redrawn mouth moves this much after the sound, measured on finished videos
 MAX_SPEEDUP = 1.15
 LINKED_WINDOW = 141  # 5 s of new frames plus the 18-frame overlap, on the H3 frame grid
 TAIL_FRAMES = 48  # the end of a video that is shown to H3 when it is extended
@@ -359,7 +360,7 @@ def wan_prompts(idea, direction, seconds, rules="", rng=random, speaks=False, fr
     distance, people = FRAMING[framing]
     if speaks and not people:
         raise ValueError("A person can only speak when one is in view. Choose a Person framing on the Story tab.")
-    face = " The person faces the camera and speaks to it with a natural expression." if speaks else " Calm, relaxed face with a natural expression." if people else ""
+    face = " The person is in the middle of talking to the camera without pause, warm and lively, like a friend on a video call. The mouth opens wide and closes with every word, the jaw moves, teeth and tongue show, the eyebrows and head move a little." if speaks else " Calm, relaxed face with a natural expression." if people else ""
     look = WAN_REAL if people else WAN_REAL.replace("Soft natural skin, plain fabric, gentle focus", "Plain, worn materials")
     camera, prompts = direction["camera"], []
     for index in range(parts):
@@ -421,7 +422,7 @@ def sound_tasks(idea, seconds, sounds, music) -> list[dict]:
 
 
 # How strongly the voice may reshape the face: (noise, audio guidance). More also means the face may differ more from the original.
-LIPS = {"Natural": (0.8, 4.0), "Strong": (0.9, 6.0), "Strongest": (0.96, 7.5)}
+LIPS = {"Natural": (0.8, 4.0), "Strong": (0.9, 6.0), "Strongest": (0.95, 7.0)}
 
 
 def lip_settings(video) -> dict:

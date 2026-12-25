@@ -164,7 +164,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                 speed = director.voice_speed(finish.probe(recording)["seconds"], length)
                 fitted = finish.fit_voice(recording, folder / "voice.wav", speed, director.VOICE_LEAD, info["seconds"])
                 if speaker == director.ON_CAMERA:
-                    dry, fitted = fitted, finish.fit_voice(recording, folder / "scene.wav", speed, director.VOICE_LEAD, info["seconds"], finish.IN_SCENE)
+                    dry, fitted = fitted, finish.fit_voice(recording, folder / "scene.wav", speed, director.VOICE_LEAD + director.LIP_DELAY, info["seconds"], finish.IN_SCENE)
                     source, start = move_lips(source, dry, info["seconds"], folder, progress, start, 0.85, lips), 0.85
             try:
                 bed = make_bed(idea, length, sounds, music, folder, progress, start, 0.95)
@@ -219,7 +219,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                         fitted = finish.fit_voice(recording, folder / "voice.wav", speed, director.VOICE_LEAD, full)
                         dry = fitted
                         if on_camera and model != director.H3:
-                            fitted = finish.fit_voice(recording, folder / "scene.wav", speed, director.VOICE_LEAD, full, finish.IN_SCENE)
+                            fitted = finish.fit_voice(recording, folder / "scene.wav", speed, director.VOICE_LEAD + director.LIP_DELAY, full, finish.IN_SCENE)
                         if on_camera:  # H3's timeline starts with the repeated end of the source
                             before = director.TAIL_FRAMES / director.FPS if extend else 0
                             guide = finish.fit_voice(recording, folder / "guide.wav", speed, director.VOICE_LEAD + before, full + before)
