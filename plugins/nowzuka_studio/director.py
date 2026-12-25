@@ -335,7 +335,7 @@ def fix_settings(prompt, frames, shape, detail, change, guide, mask, sharp, lips
     }
 
 
-def wan_prompts(idea, direction, seconds, rules="", rng=random) -> list[str]:
+def wan_prompts(idea, direction, seconds, rules="", rng=random, speaks=False) -> list[str]:
     """One plain prompt for each 5-second clip. Wan cannot continue a clip, so each one is its own shot of the scene."""
     scenes, parts = split_scenes(idea), part_count(seconds)
     if not scenes:
@@ -347,17 +347,17 @@ def wan_prompts(idea, direction, seconds, rules="", rng=random) -> list[str]:
         if index:
             camera = rng.choice([other for other in WAN_CAMERAS if other != camera])
         # One simple action: extra story beats make Wan invent objects. Without the second sentence it often shows only hands.
-        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} Filmed close, from the waist up, with the main person or subject large in the frame, in sharp focus and in view from start to finish. Calm, relaxed face with a natural expression. The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
+        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} Filmed close, from the waist up, with the main person or subject large in the frame, in sharp focus and in view from start to finish. {'The person faces the camera and speaks to it' if speaks else 'Calm, relaxed face'} with a natural expression. The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
                        f"{_sentence(direction['style'].capitalize())} {WAN_REAL}" + (f" {_sentence(clean(rules))}" if clean(rules) else ""))
     return prompts
 
 
-def write_wan_scripts(memory: Memory, idea, seconds, rng=None) -> tuple[list[str], dict]:
+def write_wan_scripts(memory: Memory, idea, seconds, rng=None, speaks=False) -> tuple[list[str], dict]:
     rng = rng or random.SystemRandom()
     with _lock:
         saved = memory.load()
         direction = choose_direction(saved["history"], rng, learning.scores(saved["ratings"]), wan=True)
-        prompts = wan_prompts(idea, direction, seconds, saved["rules"], rng)
+        prompts = wan_prompts(idea, direction, seconds, saved["rules"], rng, speaks)
         memory.save(history=saved["history"] + list(direction.values()))
     return prompts, direction
 
@@ -399,3 +399,11 @@ def sound_tasks(idea, seconds, sounds, music) -> list[dict]:
         tasks.append({"kind": "music", "seconds": seconds, "settings": {**base, "model_type": "stable_audio3_small", "duration_seconds": seconds,
                       "prompt": f"TrackType: Music, VocalType: Instrumental, {MUSIC[music]}, clean recording, gentle ending"}})
     return tasks
+
+
+def lip_settings(video) -> dict:
+    """Redraw the largest face so that its mouth says what the soundtrack says. The soundtrack should hold only the voice."""
+    return {"mode": "edit_postprocessing", "prompt": "Lip sync", "image_mode": 0, "video_source": str(video), "spatial_upsampling": "taomatefvsr", "temporal_upsampling": "",
+            "temporal_postprocessing_parameters": {}, "postprocessing_reference_images": [], "film_grain_intensity": 0, "film_grain_saturation": 0.5, "postprocess_audio": "",
+            "repeat_generation": 1, "batch_size": 1, "seed": VOICE_SEED,
+            "spatial_postprocessing_parameters": {"face_count": 1, "face_strength": 1.0, "follow_audio": "largest"}}

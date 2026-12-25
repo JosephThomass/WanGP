@@ -35,7 +35,7 @@ def strip(seconds, idea, extend=False) -> str:
 def recap(extend, model, seconds, shape, clarity, speaker, words, language, sounds, music, own_sound) -> str:
     """Everything chosen on the other tabs, in one line above the button."""
     voice = "no voice" if speaker == director.NO_VOICE else f"{speaker.lower()} in {language}" if director.clean(words) else f"{speaker.lower()}, words still empty"
-    heard = [] if speaker == director.ON_CAMERA else [sound.lower() for sound in sounds or []] + ([music.lower()] if music != "No music" else [])
+    heard = [] if speaker == director.ON_CAMERA and model == director.H3 else [sound.lower() for sound in sounds or []] + ([music.lower()] if music != "No music" else [])
     heard += ["your own sound"] if own_sound else []
     seconds = max(director.MIN_SECONDS, int(seconds or 0))
     if extend == "sound":

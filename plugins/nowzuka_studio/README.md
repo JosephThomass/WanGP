@@ -11,7 +11,7 @@ A WanGP tab that makes, extends, edits and repairs realistic Instagram videos on
 **Make**
 - *New video:* 5 to 60 seconds. One line of the idea is one scene. H3 HyperFlow 14B makes joined 5-second parts.
 - *Extend a video:* adds 5 to 30 seconds that continue from the last two seconds. The original is kept and the two are joined.
-- *Voice:* OmniVoice speaks first, so words that do not fit are reported before any slow work. A person on camera follows the recording.
+- *Voice:* a narrator, or **Person on camera speaks**, which also moves the lips with TaoMate-FVSR (MiniMax H3 makes its own lip sync). English, Hindi and Malayalam.
 - *Sound:* background sounds, music, or your own file. They dip while the voice speaks. For Wan they are made separately with Stable Audio 3, which cannot see the picture, so they follow your description. **Add sound to a video** does the same for a finished video.
 
 **Edit**

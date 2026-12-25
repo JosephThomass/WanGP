@@ -131,18 +131,23 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                 tracks.append((task["kind"], task["seconds"], generate(task["settings"], progress, label, start + step * index, start + step * (index + 1))))
             return finish.sound_bed(tracks, folder / "bed.wav", length) if tracks else None
 
+        def move_lips(source, voice, seconds, folder, progress, start, end):
+            """The same video with a mouth that follows the voice."""
+            voiced = finish.replace_sound(source, folder / "voiced.mp4", seconds, None, 0, None, 0, voice)
+            return generate(director.lip_settings(voiced), progress, "Lips", start, end)
+
         def add_sound(source, idea, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level, folder, progress):
             info = finish.probe(source)
             if not info["width"]:
                 raise ValueError("That file has no video.")
             length = director.check_seconds(round(info["seconds"]))
-            if speaker == director.ON_CAMERA:
-                raise ValueError("Lip sync is made together with the picture. Choose Narrator or No voice.")
             fitted, start = None, 0.0
             if speaker != director.NO_VOICE:
                 start = 0.4
                 recording = generate(director.voice_settings(words, voice, language), progress, "Voice", 0.0, start)
                 fitted = finish.fit_voice(recording, folder / "voice.wav", director.voice_speed(finish.probe(recording)["seconds"], length), director.VOICE_LEAD, info["seconds"])
+                if speaker == director.ON_CAMERA:
+                    source, start = move_lips(source, fitted, info["seconds"], folder, progress, start, 0.85), 0.85
             bed = make_bed(idea, length, sounds, music, folder, progress, start, 0.95)
             if not bed and not fitted and not own_sound:
                 raise ValueError("Choose a sound, music or a voice first.")
@@ -179,7 +184,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                     wan = model != director.H3
                     if wan:
                         director.sound_tasks(idea, length, sounds or [], music)  # a wrong choice is reported now, not after the picture is made
-                        scripts, direction = director.write_wan_scripts(MEMORY, idea, length)
+                        scripts, direction = director.write_wan_scripts(MEMORY, idea, length, speaks=on_camera)
                     else:
                         script, direction = director.write_script(MEMORY, idea, length, speaker, sounds or [], music, extend)
                     if spoken:
@@ -192,12 +197,17 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                             before = director.TAIL_FRAMES / director.FPS if extend else 0
                             guide = finish.fit_voice(recording, folder / "guide.wav", speed, director.VOICE_LEAD + before, full + before)
                     if wan:
-                        clips, step = [], (0.9 - start) / len(scripts)
+                        clips, step = [], ((0.7 if on_camera else 0.9) - start) / len(scripts)
                         for index, script in enumerate(scripts):
                             label = f"Shot {index + 1} of {len(scripts)}" if len(scripts) > 1 else "Video"
                             clips.append(generate(director.wan_settings(script, model, shape, clarity, detail), progress, label, start + step * index, start + step * (index + 1)))
-                        progress(0.9, desc="Smoothing the movement")
+                        progress(0.7 if on_camera else 0.9, desc="Smoothing the movement")
                         raw = finish.join_shots(clips, folder / "shots.mp4", length)
+                        if on_camera:
+                            try:
+                                raw = move_lips(raw, fitted, length, folder, progress, 0.71, 0.9)
+                            except (Stopped, *ERRORS) as error:
+                                gr.Warning(f"The video was saved without lip sync. Use {SOUND} to try again. {error}")
                         try:
                             bed = make_bed(idea, length, sounds, music, folder, progress, 0.91, 0.96)
                         except (Stopped, *ERRORS) as error:  # never lose a finished picture because of its sound
@@ -207,7 +217,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                     progress(0.97, desc="Finishing the Instagram file")
                     target = self.new_file("extended" if extend else "video")
                     part = folder / "part.mp4" if extend else target
-                    finish.finish_video(raw, part, size, length, fitted, 0 if on_camera or not sounds and music == 'No music' else sound_level / 100, own_sound, own_level / 100, director.SHARPEN[sharpen],
+                    finish.finish_video(raw, part, size, length, fitted, 0 if on_camera and not wan or not sounds and music == 'No music' else sound_level / 100, own_sound, own_level / 100, director.SHARPEN[sharpen],
                                         director.TAIL_FRAMES if extend else 0, extend, bed, wan)
                     if extend:
                         finish.join(original, part, target)
@@ -284,7 +294,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                         idea = gr.Textbox(label="What the video shows", lines=5, info="Each line is one scene. Say who, where and what happens.",
                                           placeholder="An old tea seller in Fort Kochi pours chai from high up\nCustomers laugh and drink as rain begins")
                     with gr.Tab("Voice"):
-                        speaker = gr.Radio([director.NARRATOR, director.NO_VOICE], value=director.NO_VOICE, label="Who speaks", info="The voice model downloads the first time you use a voice.")
+                        speaker = gr.Radio(director.SPEAKERS, value=director.NO_VOICE, label="Who speaks", info="Person on camera speaks also moves the lips. The voice and lip models download the first time.")
                         with gr.Column(visible=False) as voice_box:
                             words = gr.Textbox(label="What the voice says", lines=3, placeholder="Some journeys start in a cup.")
                             with gr.Row():
@@ -349,16 +359,15 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
 
         mode_outputs = [idea, source, shape, seconds, make_button, ask, duration, picture_tab]
         mode.input(show_mode, inputs=[mode], outputs=mode_outputs, show_progress="hidden")
-        speaker.change(lambda choice, kind: (gr.update(visible=choice != director.NO_VOICE), gr.update(visible=choice != director.ON_CAMERA)), inputs=[speaker, model],
+        speaker.change(lambda choice, kind: (gr.update(visible=choice != director.NO_VOICE), gr.update(visible=choice != director.ON_CAMERA or kind != director.H3)), inputs=[speaker, model],
                        outputs=[voice_box, sound_box], show_progress="hidden")
 
         def show_model(kind, choice):
             h3 = kind == director.H3
-            choice = director.NARRATOR if choice == director.ON_CAMERA and not h3 else choice
-            return (gr.update(choices=director.SPEAKERS if h3 else [director.NARRATOR, director.NO_VOICE], value=choice), gr.update(visible=choice != director.ON_CAMERA), gr.update(visible=not h3),
+            return (gr.update(visible=choice != director.ON_CAMERA or not h3), gr.update(visible=not h3),
                     gr.update(choices=[director.P720, director.P1080] if kind == director.WAN_SMALL else director.CLARITY, value=director.ULTRA if kind == director.WAN_LARGE else director.P1080), gr.update(visible=kind != director.WAN_LARGE))
 
-        model.change(show_model, inputs=[model, speaker], outputs=[speaker, sound_box, silent_note, clarity, detail], show_progress="hidden")
+        model.change(show_model, inputs=[model, speaker], outputs=[sound_box, silent_note, clarity, detail], show_progress="hidden")
         def reuse(kind, path, last):
             if not path:
                 raise gr.Error("Make a video first.")
