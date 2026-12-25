@@ -18,8 +18,8 @@ FORMATS = {
     "Post 4:5": ((1080, 1350), "640x800", "896x1120"),
     "Square 1:1": ((1080, 1080), "640x640", "896x896"),
 }
-H3, WAN_SMALL, WAN_LARGE = "MiniMax H3: lip sync, sounds, extend and fix", "Wan small: fastest", "Wan large: more detail, much slower"
-MODELS = [WAN_SMALL, WAN_LARGE, H3]
+H3, WAN_SMALL, WAN_LARGE = "MiniMax H3: lip sync, sounds, extend and fix", "Wan small: fast drafts", "Wan large: most real, slow"
+MODELS = [WAN_LARGE, WAN_SMALL, H3]
 WAN_ACCELERATOR = "https://huggingface.co/DeepBeepMeep/Wan2.1/resolve/main/loras_accelerators/Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors"
 H3_FILE = "MiniMax-H3-FL2VA-HyperFlow-Flash-14B_int8_convrot.safetensors"
 P720, P1080, ULTRA = "720p: faster", "1080p", "1080p Ultra: slowest"
@@ -74,16 +74,20 @@ STYLES = [
     "macro detail at 100mm with a very thin plane of focus",
     "a slow-motion shot at 50mm that shows texture and movement clearly",
 ]
+# Wan looks most real as plain phone and documentary footage: polished lighting, thin focus and big camera moves give it away.
+WAN_STYLES = STYLES[:6]
 CAMERAS = [
     "a slow, steady push-in", "a smooth sideways tracking move", "a gentle quarter-circle around the subject", "a low angle that rises to eye level",
     "a handheld follow from just behind", "a slow pull-back that reveals the place", "a locked-off tripod shot with movement inside the frame",
     "a short tilt from the hands up to the face or main detail",
 ]
+WAN_CAMERAS = ["a handheld shot that stays almost still, with tiny natural hand movement", "a locked-off tripod shot with movement inside the frame", "a slow, short push-in"]
 LIGHTS = [
     "low golden sun with long shadows", "soft overcast daylight", "blue-hour sky mixed with warm shop and window light",
     "sunlight through a window into a darker room", "wet evening street with reflected shop lights", "bright midday sun with crisp shadows",
     "pale early-morning light with light haze", "warm indoor bulbs at night", "dappled shade under trees",
 ]
+WAN_LIGHTS = ["soft overcast daylight", "ordinary flat midday light", "open shade on a bright day", "plain early-morning light", "plain indoor light from a window"]
 HOOKS = [
     "the action is already under way in the first frame", "the first frame is a very close real detail of the main action",
     "someone or something passes close to the lens and clears the view", "everything is quiet except for one clear movement",
@@ -147,8 +151,8 @@ def _pick(options, history, rng, scores):
     return rng.choices(fresh, weights=[scores.get(option, 0.5) ** 2 for option in fresh])[0]
 
 
-def choose_direction(history, rng, scores=None) -> dict:
-    pools = {"style": STYLES, "camera": CAMERAS, "light": LIGHTS, "hook": HOOKS, "turn": TURNS, "ending": ENDINGS}
+def choose_direction(history, rng, scores=None, wan=False) -> dict:
+    pools = {"style": WAN_STYLES if wan else STYLES, "camera": WAN_CAMERAS if wan else CAMERAS, "light": WAN_LIGHTS if wan else LIGHTS, "hook": HOOKS, "turn": TURNS, "ending": ENDINGS}
     return {name: _pick(pool, history, rng, scores or {}) for name, pool in pools.items()}
 
 
@@ -339,10 +343,9 @@ def wan_prompts(idea, direction, seconds, rules="", rng=random) -> list[str]:
     camera, prompts = direction["camera"], []
     for index in range(parts):
         if index:
-            camera = rng.choice([other for other in CAMERAS if other != camera])
-        moment = direction["ending"] if parts > 1 and index == parts - 1 else TURNS[(TURNS.index(direction["turn"]) + index) % len(TURNS)]
-        # Without this, the small model often shows only hands or objects
-        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} The main person or subject is clearly visible in the frame, with the face in view, from start to finish. {_sentence(moment.capitalize())} The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
+            camera = rng.choice([other for other in WAN_CAMERAS if other != camera])
+        # One simple action: extra story beats make Wan invent objects. Without the second sentence it often shows only hands.
+        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} The main person or subject is clearly visible in the frame, with the face in view, from start to finish. The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
                        f"{_sentence(direction['style'].capitalize())} {REAL}" + (f" {_sentence(clean(rules))}" if clean(rules) else ""))
     return prompts
 
@@ -351,7 +354,7 @@ def write_wan_scripts(memory: Memory, idea, seconds, rng=None) -> tuple[list[str
     rng = rng or random.SystemRandom()
     with _lock:
         saved = memory.load()
-        direction = choose_direction(saved["history"], rng, learning.scores(saved["ratings"]))
+        direction = choose_direction(saved["history"], rng, learning.scores(saved["ratings"]), wan=True)
         prompts = wan_prompts(idea, direction, seconds, saved["rules"], rng)
         memory.save(history=saved["history"] + list(direction.values()))
     return prompts, direction
@@ -367,4 +370,30 @@ def wan_settings(prompt, model, shape, clarity, detail) -> dict:
         return {**settings, "model_type": "t2v", "num_inference_steps": DETAIL[detail], "guidance_scale": 1, "flow_shift": 2, "activated_loras": [WAN_ACCELERATOR], "loras_multipliers": "1"}
     return {**settings, "model_type": "t2v_1.3B", "num_inference_steps": {"Fast": 16, "Balanced": 24, "Best": 30}[detail], "guidance_scale": 5, "flow_shift": 5,
             "activated_loras": [], "loras_multipliers": "",
-            "negative_prompt": "cartoon, animation, painting, plastic skin, extra fingers, deformed hands, distorted face, text, watermark, blurry, static image"}
+            "negative_prompt": "cartoon, animation, painting, plastic skin, extra fingers, deformed hands, distorted face, text, watermark, blurry, static image, cinematic lighting, dramatic lighting, "
+                               "oversaturated, glossy, 3d render, airbrushed, objects appearing, objects changing shape"}
+
+
+def sound_tasks(idea, seconds, sounds, music) -> list[dict]:
+    """Separate sound for a silent video: one effects track for each scene (one in all when it does not follow the scene), then the music."""
+    if music not in MUSIC or any(sound not in SOUNDS for sound in sounds):
+        raise ValueError("Unknown sound.")
+    seconds, tasks = check_seconds(seconds), []
+    base = {"audio_prompt_type": "", "multi_prompts_gen_type": "FG", "num_inference_steps": 8, "guidance_scale": 1, "sample_solver": "pingpong", "seed": -1, "prompt_enhancer": "",
+            "negative_prompt": "poor quality, distorted, noisy, speech, talking, singing"}
+    if sounds:
+        extra = "; ".join(SOUNDS[sound] for sound in sounds if sound != MATCH)
+        scenes = split_scenes(idea) if MATCH in sounds else [""]
+        if not scenes:
+            raise ValueError("Describe the video on the Story tab so the sound can match it, or untick Match the scene.")
+        parts = part_count(seconds)
+        scenes = scenes[:parts]
+        starts = [next(index for index in range(parts) if index * len(scenes) // parts == number) * 5 for number in range(len(scenes))] + [seconds]
+        for scene, start, end in zip(scenes, starts, starts[1:]):
+            heard = " ".join(_sentence(part) for part in (f"Realistic location recording, close and natural: {scene}" if scene else "", extra.capitalize()) if part)
+            tasks.append({"kind": "effects", "seconds": end - start, "settings": {**base, "model_type": "stable_audio3_small_sfx", "duration_seconds": end - start,
+                          "prompt": f"TrackType: SFX, {heard} No music, no voices."}})
+    if music != "No music":
+        tasks.append({"kind": "music", "seconds": seconds, "settings": {**base, "model_type": "stable_audio3_small", "duration_seconds": seconds,
+                      "prompt": f"TrackType: Music, VocalType: Instrumental, {MUSIC[music]}, clean recording, gentle ending"}})
+    return tasks

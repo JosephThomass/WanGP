@@ -58,38 +58,74 @@ def fit_voice(source, target, speed, lead, seconds) -> Path:
     return Path(target)
 
 
-def finish_video(source, target, size, seconds, voice=None, place_volume=0.6, own_sound=None, own_volume=0.6, sharpen=0.0, skip_frames=0, stretch=False) -> Path:
-    """One finished file at the exact size and length.
-
-    place_volume: level of the generated sound (0 removes it). It dips while the voice speaks, and so does own_sound, which repeats to fill
-    the video. skip_frames: leave out the start that repeats the source of an extension. stretch: undo the small stretch of working_tail."""
-    width, height = size
-    info, start = probe(source), skip_frames / FPS
-    if info["seconds"] < start + seconds - 0.1:
-        raise RuntimeError(f"The generated video is only {info['seconds']:.1f} seconds long.")
-    fill = f"scale={width}:{height}:flags=lanczos" if stretch else f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}"
-    sharp = f",unsharp=5:5:{sharpen}:5:5:0" if sharpen else ""
-    inputs = ["-i", source]
-    graph, beds = [f"[0:v]trim=start_frame={skip_frames},setpts=PTS-STARTPTS,{fill}{sharp},setsar=1,format=yuv420p[v]"], []
-    if info["audio"] and place_volume > 0:
-        graph.append(f"[0:a]atrim=start={start:.5f},asetpts=PTS-STARTPTS,{STEREO},volume={place_volume:.3f}[place]")
+def mix(inputs, graph, seconds, generated, start, place, place_volume, own_sound, own_volume, voice) -> None:
+    """Add the sound inputs and filters that end in [a]. generated: the audio stream of the video itself, read from start."""
+    beds = []
+    def add(path, *options):
+        inputs.extend([*options, "-i", path])
+        return inputs.count("-i") - 1
+    if place_volume > 0 and (place or generated):
+        stream = f"[{add(place)}:a]" if place else f"[{generated}]atrim=start={start:.5f},asetpts=PTS-STARTPTS,"
+        graph.append(f"{stream}{STEREO},volume={place_volume:.3f}[place]")
         beds.append("[place]")
     if own_sound and own_volume > 0:
-        inputs += ["-stream_loop", "-1", "-i", own_sound]
-        graph.append(f"[1:a]{STEREO},atrim=0:{seconds:.3f},loudnorm=I=-18:TP=-1.5:LRA=11,{STEREO},volume={own_volume:.3f},afade=t=out:st={max(0, seconds - 1):.3f}:d=1[own]")
+        graph.append(f"[{add(own_sound, '-stream_loop', '-1')}:a]{STEREO},atrim=0:{seconds:.3f},loudnorm=I=-18:TP=-1.5:LRA=11,{STEREO},volume={own_volume:.3f},afade=t=out:st={max(0, seconds - 1):.3f}:d=1[own]")
         beds.append("[own]")
     if voice:
-        graph.append(f"[{inputs.count('-i')}:a]{STEREO}[voice]")
-        inputs += ["-i", voice]
+        graph.append(f"[{add(voice)}:a]{STEREO}[voice]")
     bed = beds[0] if beds else ""
     if len(beds) == 2:
         graph.append("[place][own]amix=inputs=2:normalize=0:duration=longest[bed]")
         bed = "[bed]"
     if voice and bed:
         graph.append(f"[voice]asplit[key][say];{bed}[key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=400[low];"
-                     "[low][say]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.9:level=0[a]")
+                     "[low][say]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.9:level=0,apad[a]")
     else:
-        graph.append(f"{'[voice]' if voice else bed or 'anullsrc=r=48000:cl=stereo,'}alimiter=limit=0.9:level=0[a]")
+        graph.append(f"{'[voice]' if voice else bed or 'anullsrc=r=48000:cl=stereo,'}alimiter=limit=0.9:level=0,apad[a]")
+
+
+def sound_bed(tracks, target, seconds) -> Path:
+    """tracks: (kind, seconds, file). Effects play one after the other, music lies under them, and both get an even level."""
+    inputs, graph, labels = [], [], []
+    for index, (kind, length, path) in enumerate(tracks):
+        inputs += ["-i", path]
+        level = -24 if kind == "music" and len(tracks) > 1 else -17
+        fade = 1 if kind == "music" else 0.15
+        graph.append(f"[{index}:a]{STEREO},loudnorm=I={level}:TP=-1.5:LRA=11,{STEREO},apad,atrim=0:{length:.3f},afade=t=in:d=0.1,afade=t=out:st={length - fade:.3f}:d={fade}[t{index}]")
+    effects = [f"[t{index}]" for index, track in enumerate(tracks) if track[0] == "effects"]
+    labels = [f"[t{index}]" for index, track in enumerate(tracks) if track[0] == "music"]
+    if len(effects) > 1:
+        graph.append("".join(effects) + f"concat=n={len(effects)}:v=0:a=1[effects]")
+        effects = ["[effects]"]
+    labels += effects
+    graph.append("".join(labels) + f"amix=inputs={len(labels)}:normalize=0:duration=longest,alimiter=limit=0.9:level=0[a]")
+    ffmpeg(*inputs, "-filter_complex", ";".join(graph), "-map", "[a]", "-t", f"{seconds:.3f}", "-c:a", "pcm_s16le", target)
+    return Path(target)
+
+
+def replace_sound(source, target, seconds, place, place_volume, own_sound, own_volume, voice) -> Path:
+    """The same picture, untouched, with new sound."""
+    inputs, graph = ["-i", source], []
+    mix(inputs, graph, seconds, None, 0, place, place_volume, own_sound, own_volume, voice)
+    ffmpeg(*inputs, "-filter_complex", ";".join(graph), "-map", "0:v:0", "-map", "[a]", "-t", f"{seconds:.3f}", "-c:v", "copy", *SOUND, "-movflags", "+faststart", target)
+    return Path(target)
+
+
+def finish_video(source, target, size, seconds, voice=None, place_volume=0.6, own_sound=None, own_volume=0.6, sharpen=0.0, skip_frames=0, stretch=False, place=None, grain=0) -> Path:
+    """One finished file at the exact size and length.
+
+    place_volume: level of the generated sound (0 removes it). It dips while the voice speaks, and so does own_sound, which repeats to fill
+    the video. skip_frames: leave out the start that repeats the source of an extension. stretch: undo the small stretch of working_tail.
+    place: a separate sound file for a video without generated sound. grain: fine camera noise that hides the too-clean look."""
+    width, height = size
+    info, start = probe(source), skip_frames / FPS
+    if info["seconds"] < start + seconds - 0.1:
+        raise RuntimeError(f"The generated video is only {info['seconds']:.1f} seconds long.")
+    fill = f"scale={width}:{height}:flags=lanczos" if stretch else f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,crop={width}:{height}"
+    sharp = f",unsharp=5:5:{sharpen}:5:5:0" if sharpen else ""
+    sharp += f",noise=c0s={grain}:c0f=t+u" if grain else ""
+    inputs, graph = ["-i", source], [f"[0:v]trim=start_frame={skip_frames},setpts=PTS-STARTPTS,{fill}{sharp},setsar=1,format=yuv420p[v]"]
+    mix(inputs, graph, seconds, "0:a" if info["audio"] else None, start, place, place_volume, own_sound, own_volume, voice)
     ffmpeg(*inputs, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-t", f"{seconds:.3f}", "-r", FPS, *ENCODE, *SOUND, target)
     return Path(target)
 

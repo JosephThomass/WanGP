@@ -5,14 +5,14 @@ A WanGP tab that makes, extends, edits and repairs realistic Instagram videos on
 **Open it:** double-click `Nowzuka Studio.bat` in the WanGP folder. It starts WanGP when needed and opens the studio in a window of its own. In a browser the address is `http://localhost:7860/nowzuka/`.
 
 **Models** (Picture tab)
-- *Wan small* and *Wan large* make silent 5-second shots and cut them together for longer videos. A narrator and your own sound can be added.
+- *Wan large* looks the most real and is slow. *Wan small* is for fast drafts. Both make 5-second shots and cut them together for longer videos.
 - *MiniMax H3* adds generated sound, lip sync, Extend and Fix this part. It downloads about 20 GB the first time.
 
 **Make**
 - *New video:* 5 to 60 seconds. One line of the idea is one scene. H3 HyperFlow 14B makes joined 5-second parts.
 - *Extend a video:* adds 5 to 30 seconds that continue from the last two seconds. The original is kept and the two are joined.
 - *Voice:* OmniVoice speaks first, so words that do not fit are reported before any slow work. A person on camera follows the recording.
-- *Sound:* background sounds, music, or your own file. They dip while the voice speaks.
+- *Sound:* background sounds, music, or your own file. They dip while the voice speaks. For Wan they are made separately with Stable Audio 3, which cannot see the picture, so they follow your description. **Add sound to a video** does the same for a finished video.
 
 **Edit**
 - Step through frames, draw on one or several, replace bad frames with the frame before, or delete them.
