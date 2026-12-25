@@ -32,11 +32,11 @@ def strip(seconds, idea, extend=False) -> str:
             f'<div class="nz-track" style="--nz-steps:{full // 5}"><div class="nz-fill" style="width:{seconds / full * 100:.3f}%">{blocks}</div></div><div class="nz-marks">{marks}</div>{problem}</div>')
 
 
-def recap(extend, seconds, shape, clarity, speaker, words, language, sounds, music, own_sound) -> str:
+def recap(extend, model, seconds, shape, clarity, speaker, words, language, sounds, music, own_sound) -> str:
     """Everything chosen on the other tabs, in one line above the button."""
     voice = "no voice" if speaker == director.NO_VOICE else f"{speaker.lower()} in {language}" if director.clean(words) else f"{speaker.lower()}, words still empty"
-    heard = [] if speaker == director.ON_CAMERA else [sound.lower() for sound in sounds or []] + ([music.lower()] if music != "No music" else [])
+    heard = [] if speaker == director.ON_CAMERA or model != director.H3 else [sound.lower() for sound in sounds or []] + ([music.lower()] if music != "No music" else [])
     heard += ["your own sound"] if own_sound else []
     seconds = max(director.MIN_SECONDS, int(seconds or 0))
     picture = f"{seconds} more seconds" if extend else f"{shape}, {seconds} seconds"
-    return f"{picture}, {clarity.split(':')[0]}. Voice: {voice}. Sound: {', '.join(heard) or 'none'}."
+    return f"{model.split(':')[0]}. {picture}, {clarity.split(':')[0]}. Voice: {voice}. Sound: {', '.join(heard) or 'none'}."

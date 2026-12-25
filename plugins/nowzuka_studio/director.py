@@ -18,6 +18,10 @@ FORMATS = {
     "Post 4:5": ((1080, 1350), "640x800", "896x1120"),
     "Square 1:1": ((1080, 1080), "640x640", "896x896"),
 }
+H3, WAN_SMALL, WAN_LARGE = "MiniMax H3: lip sync, sounds, extend and fix", "Wan small: fastest", "Wan large: more detail, much slower"
+MODELS = [WAN_SMALL, WAN_LARGE, H3]
+WAN_ACCELERATOR = "https://huggingface.co/DeepBeepMeep/Wan2.1/resolve/main/loras_accelerators/Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors"
+H3_FILE = "MiniMax-H3-FL2VA-HyperFlow-Flash-14B_int8_convrot.safetensors"
 P720, P1080, ULTRA = "720p: faster", "1080p", "1080p Ultra: slowest"
 CLARITY = [P720, P1080, ULTRA]
 DETAIL = {"Fast": 4, "Balanced": 6, "Best": 8}
@@ -323,3 +327,43 @@ def fix_settings(prompt, frames, shape, detail, change, guide, mask, sharp, lips
         "sliding_window_size": max(124, frames), "sliding_window_overlap": 1, "video_prompt_type": "GVA", "video_guide": str(guide), "video_mask": str(mask),
         "denoising_strength": FIX_STRENGTH[change], "masking_strength": 1.0, "mask_expand": 0, "audio_prompt_type": "KS" if lips else "",
     }
+
+
+def wan_prompts(idea, direction, seconds, rules="", rng=random) -> list[str]:
+    """One plain prompt for each 5-second clip. Wan cannot continue a clip, so each one is its own shot of the scene."""
+    scenes, parts = split_scenes(idea), part_count(seconds)
+    if not scenes:
+        raise ValueError("Write what the video shows.")
+    if len(scenes) > parts:
+        raise ValueError(f"{len(scenes)} scenes need at least {len(scenes) * 5} seconds. Use fewer lines or a longer video.")
+    camera, prompts = direction["camera"], []
+    for index in range(parts):
+        if index:
+            camera = rng.choice([other for other in CAMERAS if other != camera])
+        moment = direction["ending"] if parts > 1 and index == parts - 1 else TURNS[(TURNS.index(direction["turn"]) + index) % len(TURNS)]
+        prompts.append(f"{_sentence(scenes[index * len(scenes) // parts])} {_sentence(moment.capitalize())} The camera makes {camera}. {_sentence(direction['light'].capitalize())} "
+                       f"{_sentence(direction['style'].capitalize())} {REAL}" + (f" {_sentence(clean(rules))}" if clean(rules) else ""))
+    return prompts
+
+
+def write_wan_scripts(memory: Memory, idea, seconds, rng=None) -> tuple[list[str], dict]:
+    rng = rng or random.SystemRandom()
+    with _lock:
+        saved = memory.load()
+        direction = choose_direction(saved["history"], rng, learning.scores(saved["ratings"]))
+        prompts = wan_prompts(idea, direction, seconds, saved["rules"], rng)
+        memory.save(history=saved["history"] + list(direction.values()))
+    return prompts, direction
+
+
+def wan_settings(prompt, model, shape, clarity, detail) -> dict:
+    """81 frames at 16 a second: just over 5 seconds."""
+    if model not in (WAN_SMALL, WAN_LARGE) or shape not in FORMATS or clarity not in CLARITY or detail not in DETAIL:
+        raise ValueError("Unknown choice.")
+    settings = {"prompt": prompt, "multi_prompts_gen_type": "FG", "resolution": FORMATS[shape][1], "video_length": 81, "guidance_phases": 1, "image_mode": 0, "seed": -1,
+                "prompt_enhancer": "", "sample_solver": "unipc", "spatial_upsampling": "" if clarity == P720 else "vae*2"}
+    if model == WAN_LARGE:  # with its accelerator: few steps and no guidance pass
+        return {**settings, "model_type": "t2v", "num_inference_steps": DETAIL[detail], "guidance_scale": 1, "flow_shift": 2, "activated_loras": [WAN_ACCELERATOR], "loras_multipliers": "1"}
+    return {**settings, "model_type": "t2v_1.3B", "num_inference_steps": {"Fast": 16, "Balanced": 24, "Best": 30}[detail], "guidance_scale": 5, "flow_shift": 5,
+            "activated_loras": [], "loras_multipliers": "",
+            "negative_prompt": "cartoon, animation, painting, plastic skin, extra fingers, deformed hands, distorted face, text, watermark, blurry, static image"}

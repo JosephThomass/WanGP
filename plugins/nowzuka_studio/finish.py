@@ -130,3 +130,14 @@ def join(first, second, target) -> Path:
     graph.append("[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]")
     ffmpeg("-i", first, "-i", second, "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-r", FPS, *ENCODE, *SOUND, target)
     return Path(target)
+
+
+def join_shots(clips, target, seconds) -> Path:
+    """Clips of 5 seconds or more, one after the other at 24 frames a second. In-between frames are drawn where a clip has fewer, so movement stays smooth."""
+    lengths, graph = [min(5, seconds - 5 * index) for index in range(len(clips))], []
+    for index, length in enumerate(lengths):
+        graph.append(f"[{index}:v]minterpolate=fps={FPS}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,tpad=stop_mode=clone:stop_duration=1,trim=end_frame={round(length * FPS)},"
+                     f"setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v{index}]")
+    graph.append("".join(f"[v{index}]" for index in range(len(clips))) + f"concat=n={len(clips)}:v=1:a=0[v]")
+    ffmpeg(*(part for clip in clips for part in ("-i", clip)), "-filter_complex", ";".join(graph), "-map", "[v]", "-an", "-r", FPS, "-c:v", "libx264", "-crf", "8", "-pix_fmt", "yuv420p", target)
+    return Path(target)

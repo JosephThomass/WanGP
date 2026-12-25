@@ -16,6 +16,10 @@ NEW, EXTEND = "New video", "Extend a video"
 ERRORS = (ValueError, RuntimeError, OSError)
 
 
+def h3_ready() -> bool:
+    return any((ROOT / folder / director.H3_FILE).is_file() for folder in ("ckpts", "."))
+
+
 class Stopped(Exception):
     pass
 
@@ -118,7 +122,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                 return path
             return guarded(work)
 
-        def make(mode, idea, source, seconds, shape, clarity, detail, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level, progress=WangpProgress()):
+        def make(mode, model, idea, source, seconds, shape, clarity, detail, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level, progress=WangpProgress()):
             def work():
                 length, extend, on_camera = director.check_seconds(seconds), mode == EXTEND, speaker == director.ON_CAMERA
                 if extend and not source:
@@ -140,7 +144,11 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                             original = finish.framed_copy(original, folder / "framed.mp4", size)
                         working = director.FORMATS[frame][2 if clarity == director.ULTRA else 1]
                         tail = finish.working_tail(original, folder / "tail.mp4", working, director.TAIL_FRAMES)
-                    script, direction = director.write_script(MEMORY, idea, length, speaker, sounds or [], music, extend)
+                    wan = model != director.H3
+                    if wan:
+                        scripts, direction = director.write_wan_scripts(MEMORY, idea, length)
+                    else:
+                        script, direction = director.write_script(MEMORY, idea, length, speaker, sounds or [], music, extend)
                     if spoken:
                         start = 0.05
                         recording = generate(spoken, progress, "Voice", 0.0, start)
@@ -150,8 +158,15 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                         if on_camera:  # H3's timeline starts with the repeated end of the source
                             before = director.TAIL_FRAMES / director.FPS if extend else 0
                             guide = finish.fit_voice(recording, folder / "guide.wav", speed, director.VOICE_LEAD + before, full + before)
-                    settings = director.video_settings(script, length, frame, clarity, detail, guide, tail)
-                    raw = generate(settings, progress, "Video", start, 0.96)
+                    if wan:
+                        clips, step = [], (0.95 - start) / len(scripts)
+                        for index, script in enumerate(scripts):
+                            label = f"Shot {index + 1} of {len(scripts)}" if len(scripts) > 1 else "Video"
+                            clips.append(generate(director.wan_settings(script, model, shape, clarity, detail), progress, label, start + step * index, start + step * (index + 1)))
+                        progress(0.95, desc="Smoothing the movement")
+                        raw = finish.join_shots(clips, folder / "shots.mp4", length)
+                    else:
+                        raw = generate(director.video_settings(script, length, frame, clarity, detail, guide, tail), progress, "Video", start, 0.96)
                     progress(0.97, desc="Finishing the Instagram file")
                     target = self.new_file("extended" if extend else "video")
                     part = folder / "part.mp4" if extend else target
@@ -168,8 +183,10 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             return (gr.update(label="What happens next" if extend else "What the video shows", value=""), gr.update(visible=extend), gr.update(visible=not extend),
                     gr.update(maximum=director.MAX_EXTENSION if extend else director.MAX_SECONDS, value=5), "Extend video" if extend else "Make video", gr.update(visible=False))
 
-        def check(mode, idea, source, seconds, speaker, words):
+        def check(mode, model, idea, source, seconds, speaker, words):
             """Ask for what is missing, or go straight on."""
+            if mode == EXTEND and model != director.H3:
+                raise gr.Error("Only MiniMax H3 can extend a video. Choose it on the Picture tab. The first time, it downloads about 20 GB.")
             if mode == EXTEND and not source:
                 raise gr.Error("Choose the video to extend.")
             try:
@@ -223,8 +240,8 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                         idea = gr.Textbox(label="What the video shows", lines=5, info="Each line is one scene. Say who, where and what happens.",
                                           placeholder="An old tea seller in Fort Kochi pours chai from high up\nCustomers laugh and drink as rain begins")
                     with gr.Tab("Voice"):
-                        speaker = gr.Radio(director.SPEAKERS, value=director.NARRATOR, label="Who speaks")
-                        with gr.Column() as voice_box:
+                        speaker = gr.Radio([director.NARRATOR, director.NO_VOICE], value=director.NO_VOICE, label="Who speaks", info="The voice model downloads the first time you use a voice.")
+                        with gr.Column(visible=False) as voice_box:
                             words = gr.Textbox(label="What the voice says", lines=3, placeholder="Some journeys start in a cup.")
                             with gr.Row():
                                 voice = gr.Dropdown(list(director.VOICES), value=next(iter(director.VOICES)), label="Voice")
@@ -232,7 +249,8 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                             voice_button = gr.Button("Listen to the voice first")
                             voice_audio = gr.Audio(label="Voice", interactive=False)
                     with gr.Tab("Sound"):
-                        with gr.Column() as sound_box:
+                        silent_note = gr.Markdown("Wan makes silent video. Add your own music or sound below, or choose MiniMax H3 on the Picture tab for generated sound.")
+                        with gr.Column(visible=False) as sound_box:
                             sounds = gr.CheckboxGroup(list(director.SOUNDS), value=[director.MATCH], label="Background sounds")
                             with gr.Row():
                                 music = gr.Dropdown(list(director.MUSIC), value="No music", label="Music")
@@ -241,8 +259,9 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                             own_sound = gr.Audio(label="Your file", sources=["upload"], type="filepath")
                             own_level = gr.Slider(0, 100, value=50, step=5, label="Its volume")
                     with gr.Tab("Picture"):
+                        model = gr.Radio(director.MODELS, value=director.WAN_SMALL, label="Model", info="Wan is already on this laptop. Wan large adds one small file the first time. MiniMax H3 downloads about 20 GB the first time.")
                         shape = gr.Radio(list(director.FORMATS), value=next(iter(director.FORMATS)), label="Instagram format")
-                        clarity = gr.Radio(director.CLARITY, value=director.P1080, label="Resolution")
+                        clarity = gr.Radio([director.P720, director.P1080], value=director.P1080, label="Resolution")
                         detail = gr.Radio(list(director.DETAIL), value="Best", label="Detail")
                         sharpen = gr.Radio(list(director.SHARPEN), value="Light", label="Sharpening")
                 with gr.Column(visible=False, elem_id="nz-ask") as ask:
@@ -276,8 +295,8 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
               show_progress="hidden", trigger_mode="always_last")
         # the bar starts at 0 so that it lines up with the strip, but a video lasts at least 5 seconds
         seconds.release(lambda value: max(director.MIN_SECONDS, value), inputs=[seconds], outputs=[seconds], show_progress="hidden")
-        recap_inputs = [mode, seconds, shape, clarity, speaker, words, language, sounds, music, own_sound]
-        recap.value = screen.recap(False, 15, shape.value, clarity.value, speaker.value, "", language.value, sounds.value, music.value, None)
+        recap_inputs = [mode, model, seconds, shape, clarity, speaker, words, language, sounds, music, own_sound]
+        recap.value = screen.recap(False, model.value, 15, shape.value, clarity.value, speaker.value, "", language.value, sounds.value, music.value, None)
         gr.on([component.change for component in recap_inputs], lambda kind, *rest: screen.recap(kind == EXTEND, *rest), inputs=recap_inputs, outputs=[recap],
               show_progress="hidden", trigger_mode="always_last")
         for value, button in presets:
@@ -285,14 +304,23 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
 
         mode_outputs = [idea, source, shape, seconds, make_button, ask]
         mode.input(show_mode, inputs=[mode], outputs=mode_outputs, show_progress="hidden")
-        speaker.change(lambda choice: (gr.update(visible=choice != director.NO_VOICE), gr.update(visible=choice != director.ON_CAMERA)), inputs=[speaker], outputs=[voice_box, sound_box], show_progress="hidden")
+        speaker.change(lambda choice, kind: (gr.update(visible=choice != director.NO_VOICE), gr.update(visible=kind == director.H3 and choice != director.ON_CAMERA)), inputs=[speaker, model],
+                       outputs=[voice_box, sound_box], show_progress="hidden")
+
+        def show_model(kind, choice):
+            h3 = kind == director.H3
+            choice = director.NARRATOR if choice == director.ON_CAMERA and not h3 else choice
+            return (gr.update(choices=director.SPEAKERS if h3 else [director.NARRATOR, director.NO_VOICE], value=choice), gr.update(visible=h3 and choice != director.ON_CAMERA), gr.update(visible=not h3),
+                    gr.update(choices=director.CLARITY if h3 else [director.P720, director.P1080], value=director.P1080))
+
+        model.change(show_model, inputs=[model, speaker], outputs=[speaker, sound_box, silent_note, clarity], show_progress="hidden")
         extend_button.click(lambda path: (EXTEND, path) if path else (gr.update(), gr.update()), inputs=[video], outputs=[mode, source]).then(
             show_mode, inputs=[mode], outputs=mode_outputs, show_progress="hidden")
         WangpProgress.bind(voice_button.click, test_voice, inputs=[words, voice, language, seconds], outputs=[voice_audio], component=status)
-        make_button.click(check, inputs=[mode, idea, source, seconds, speaker, words], outputs=[go, ask, ask_story, ask_voice, skip_button], show_progress="hidden")
+        make_button.click(check, inputs=[mode, model, idea, source, seconds, speaker, words], outputs=[go, ask, ask_story, ask_voice, skip_button], show_progress="hidden")
         answer_button.click(answer, inputs=[idea, words, who, where, action, say, speaker], outputs=[idea, words, go, ask, who, where, action, say], show_progress="hidden")
         skip_button.click(lambda: (time.time(), gr.update(visible=False)), outputs=[go, ask], show_progress="hidden")
-        WangpProgress.bind(go.change, make, inputs=[mode, idea, source, seconds, shape, clarity, detail, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level],
+        WangpProgress.bind(go.change, make, inputs=[mode, model, idea, source, seconds, shape, clarity, detail, sharpen, speaker, words, voice, language, sounds, music, sound_level, own_sound, own_level],
                            outputs=[video, made, review, verdict, reasons], component=status)
         stop_button.click(stop, queue=False)
         gr.on([verdict.input, reasons.input], rate, inputs=[made, verdict, reasons], outputs=[reasons], show_progress="hidden")
@@ -395,6 +423,8 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
             def work():
                 if not project:
                     raise ValueError("Choose a video first.")
+                if not h3_ready():
+                    raise ValueError("Fixing a part needs MiniMax H3, which is not on this laptop yet. Make one video with it first. It downloads about 20 GB.")
                 first, end = editor.check_range(project, number, max(int(last or 0), int(number)))
                 begin, length = director.fix_section(first, end, project["frames"])
                 shape, lips_on = director.nearest_format(project["width"], project["height"]), bool(lips and project["audio"])
