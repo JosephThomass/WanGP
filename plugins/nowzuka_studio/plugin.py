@@ -1,4 +1,5 @@
 import random
+import shutil
 import tempfile
 import time
 from datetime import datetime
@@ -193,7 +194,7 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                 raise ValueError("Choose a sound, music or a voice first.")
             return finish.replace_sound(source, self.new_file("sound"), info["seconds"], bed, sound_level / 100, own_sound, own_level / 100, fitted)
 
-        def make(mode, model, idea, person, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, own_voice, lips, sounds, music, sound_level, own_sound, own_level, progress=WangpProgress()):
+        def make(mode, model, idea, person, character, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, own_voice, lips, sounds, music, sound_level, own_sound, own_level, progress=WangpProgress()):
             def work():
                 if mode == SOUND:
                     if not source:
@@ -240,7 +241,8 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                             before = director.TAIL_FRAMES / director.FPS if extend else 0
                             guide = finish.fit_voice(recording, folder / "guide.wav", speed, lead + before, full + before)
                     if wan:
-                        seed = random.randrange(1, 2 ** 31)
+                        chosen = director.find_character(MEMORY, character)
+                        seed = int(chosen["seed"]) if chosen else random.randrange(1, 2 ** 31)  # a saved character always starts from the same seed
                         clips, step = [], ((0.7 if on_camera else 0.9) - start) / len(scripts)
                         for index, script in enumerate(scripts):
                             label = f"Shot {index + 1} of {len(scripts)}" if len(scripts) > 1 else "Video"
@@ -324,7 +326,40 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                 raise gr.Error(str(error)) from None
             gr.Info(f"Added. Training clips so far: {count}.")
 
+        def draw_looks(look, shape, progress=WangpProgress()):
+            def work():
+                pictures = []
+                for index in range(director.LOOK_COUNT):
+                    seed, share = random.randrange(1, 2 ** 31), 1 / director.LOOK_COUNT
+                    path = generate(director.look_settings(look, shape, seed), progress, f"Portrait {index + 1} of {director.LOOK_COUNT}", index * share, (index + 1) * share)
+                    pictures.append((str(path), seed))
+                return gr.update(value=[path for path, _ in pictures], visible=True, selected_index=0), pictures, 0
+            return guarded(work)
+
+        def keep_character(name, look, voice, language, pictures, position):
+            try:
+                path, seed = pictures[position] if pictures else ("", random.randrange(1, 2 ** 31))
+                if path:  # the outputs folder gets cleaned up, so the chosen face is kept beside the settings
+                    kept = MEMORY.path.parent / "nowzuka_characters"
+                    kept.mkdir(parents=True, exist_ok=True)
+                    path = shutil.copy(path, kept / f"{seed}{Path(path).suffix}")
+                names = director.save_character(MEMORY, name, look, seed, voice, language, path)
+            except ERRORS as error:
+                raise gr.Error(str(error)) from None
+            gr.Info(f"{director.clean(name)} is saved.")
+            return gr.update(choices=names, value=director.clean(name))
+
+        def cast(name):
+            chosen = director.find_character(MEMORY, name)
+            if not chosen:
+                return "", gr.update(), gr.update(), gr.update(value=None, visible=False)
+            picture = chosen.get("picture")
+            return (chosen["look"], gr.update(value=chosen["voice"]) if chosen.get("voice") in director.VOICES else gr.update(),
+                    gr.update(value=chosen["language"]) if chosen.get("language") in director.LANGUAGES else gr.update(),
+                    gr.update(value=picture, visible=True) if picture and Path(picture).is_file() else gr.update(value=None, visible=False))
+
         go, made = gr.State(0.0), gr.State(None)
+        looks, chosen_look = gr.State([]), gr.State(0)
         mode = gr.Radio([NEW, EXTEND, SOUND], value=NEW, show_label=False, container=False)
         with gr.Column(elem_id="nz-duration") as duration:
             timeline = gr.HTML(screen.strip(5, ""), padding=False)
@@ -340,8 +375,18 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
                                           placeholder="An old tea seller in Fort Kochi pours chai from high up\nCustomers laugh and drink as rain begins")
                         with gr.Column() as shot_box:
                             framing = gr.Radio(list(director.FRAMING), value=next(iter(director.FRAMING)), label="Camera", info="Faces look best close. Choose Place or object for scenes without people.")
+                            with gr.Row():
+                                character = gr.Dropdown(director.character_names(MEMORY), value=director.NO_CHARACTER, label="Character", info="Your own recurring person. Fills in the look and the voice.", scale=3)
+                                face = gr.Image(show_label=False, height=150, visible=False, interactive=False, scale=1, min_width=90)
                             person = gr.Textbox(label="Main person", placeholder="A Malayali fisherman of about 60, dark brown skin, short grey hair, white stubble, faded blue shirt",
                                                 info="Optional. Used in every scene, so the person changes less between shots.")
+                            with gr.Accordion("Create a character", open=False):
+                                cast_name = gr.Textbox(label="Name")
+                                cast_look = gr.Textbox(label="Look", lines=4, info="Age, hair, face, clothes, and one or two things nobody else has. Bold details stay the same between videos, small ones do not.")
+                                look_button = gr.Button(f"Draw {director.LOOK_COUNT} portraits")
+                                look_gallery = gr.Gallery(label="Choose a face", columns=2, height=520, object_fit="contain", visible=False, interactive=False)
+                                gr.Markdown("The voice and language chosen on the Voice tab are saved with the character.")
+                                cast_button = gr.Button("Save character", variant="primary")
                     with gr.Tab("Voice"):
                         speaker = gr.Radio(director.SPEAKERS, value=director.NO_VOICE, label="Who speaks", info="Person on camera speaks also moves the lips. The voice and lip models download the first time.")
                         with gr.Column(visible=False) as voice_box:
@@ -433,11 +478,19 @@ class NowzukaStudioPlugin(WAN2GPPlugin):
         make_button.click(check, inputs=[mode, model, idea, source, seconds, speaker, words, own_voice], outputs=[go, ask, ask_story, ask_voice, skip_button], show_progress="hidden")
         answer_button.click(answer, inputs=[idea, words, who, where, action, say, speaker], outputs=[idea, words, go, ask, who, where, action, say], show_progress="hidden")
         skip_button.click(lambda: (time.time(), gr.update(visible=False)), outputs=[go, ask], show_progress="hidden")
-        WangpProgress.bind(go.change, make, inputs=[mode, model, idea, person, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, own_voice, lips, sounds, music, sound_level, own_sound, own_level],
+        WangpProgress.bind(go.change, make, inputs=[mode, model, idea, person, character, framing, source, seconds, shape, clarity, detail, look, sharpen, speaker, words, voice, language, own_voice, lips, sounds, music, sound_level, own_sound, own_level],
                            outputs=[video, made, review, verdict, reasons], component=status)
         stop_button.click(stop, queue=False)
         gr.on([verdict.input, reasons.input], rate, inputs=[made, verdict, reasons], outputs=[reasons], show_progress="hidden")
         collect_button.click(collect, inputs=[video, made])
+        WangpProgress.bind(look_button.click, draw_looks, inputs=[cast_look, shape], outputs=[look_gallery, looks, chosen_look], component=status)
+
+        def choose_look(event: gr.SelectData):
+            return event.index
+
+        look_gallery.select(choose_look, outputs=[chosen_look], show_progress="hidden")
+        character.change(cast, inputs=[character], outputs=[person, voice, language, face], show_progress="hidden")
+        cast_button.click(keep_character, inputs=[cast_name, cast_look, voice, language, looks, chosen_look], outputs=[character], show_progress="hidden")
         self.extend_parts = mode, source, show_mode, mode_outputs
         return video, edit_button
 

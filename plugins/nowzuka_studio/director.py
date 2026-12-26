@@ -139,9 +139,10 @@ class Memory:
         except (OSError, ValueError):
             data = {}
         data = data if isinstance(data, dict) else {}
-        history, ratings = data.get("history"), data.get("ratings")
+        history, ratings, characters = data.get("history"), data.get("ratings"), data.get("characters")
         return {"history": [str(item) for item in history] if isinstance(history, list) else [], "rules": str(data.get("rules") or ""),
-                "ratings": [item for item in ratings if isinstance(item, dict)] if isinstance(ratings, list) else []}
+                "ratings": [item for item in ratings if isinstance(item, dict)] if isinstance(ratings, list) else [],
+                "characters": [item for item in characters if isinstance(item, dict) and item.get("name") and item.get("look")] if isinstance(characters, list) else []}
 
     def save(self, **changes) -> None:
         with _lock:
@@ -413,6 +414,41 @@ def wan_settings(prompt, model, shape, clarity, detail, seed=-1) -> dict:
             "activated_loras": [], "loras_multipliers": "",
             "negative_prompt": "cartoon, animation, painting, plastic skin, extra fingers, deformed hands, distorted face, text, watermark, blurry, static image, cinematic lighting, dramatic lighting, "
                                "oversaturated, glossy, 3d render, airbrushed, objects appearing, objects changing shape"}
+
+
+NO_CHARACTER = "No saved character"
+LOOK_COUNT = 4
+
+
+def look_settings(look, shape, seed) -> dict:
+    """One still portrait from Wan large, to choose how a character looks before any video is made."""
+    look = clean(look)
+    if len(look.split()) < 6:
+        raise ValueError("Describe the character first: age, hair, face, clothes and one thing nobody else has.")
+    distance = FRAMING["Person, close"][0].replace("Filmed close", "Photographed close").replace(" from start to finish", "")
+    prompt = f"{_sentence(look)} {distance} Looking into the camera with bright, curious eyes. {WAN_REAL}"
+    return {**wan_settings(prompt, WAN_LARGE, shape, ULTRA, "Balanced", seed), "image_mode": 1, "batch_size": 1}
+
+
+def save_character(memory: Memory, name, look, seed, voice, language, picture="") -> list[str]:
+    """Save a character under a name, or replace the one that has it. Returns all names."""
+    name, look = clean(name), clean(look)
+    if not name or name == NO_CHARACTER:
+        raise ValueError("Give the character a name.")
+    if len(look.split()) < 6:
+        raise ValueError("Describe how the character looks.")
+    with _lock:
+        others = [item for item in memory.load()["characters"] if item["name"] != name]
+        memory.save(characters=others + [{"name": name, "look": look, "seed": int(seed), "voice": voice, "language": language, "picture": str(picture or "")}])
+    return character_names(memory)
+
+
+def character_names(memory: Memory) -> list[str]:
+    return [NO_CHARACTER] + [item["name"] for item in memory.load()["characters"]]
+
+
+def find_character(memory: Memory, name) -> dict | None:
+    return next((item for item in memory.load()["characters"] if item["name"] == name), None)
 
 
 def sound_tasks(idea, seconds, sounds, music) -> list[dict]:
